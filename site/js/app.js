@@ -1,3 +1,4 @@
+// Signet's checker: reads the form, runs the checks against public DNS, and draws the report.
 import { CONFIG } from './config.js';
 import { makeResolver, cleanDomain, isValidDomain } from './dns.js';
 import { checkSpf, LOOKUP_LIMIT } from './spf.js';
@@ -6,6 +7,7 @@ import { checkDkim, parseSelectors, COMMON_SELECTORS } from './dkim.js';
 import { checkMx, checkMtaStsDns, checkTlsRpt, checkBimiDns, overall } from './extras.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
+const SVGNS = 'http://www.w3.org/2000/svg';
 
 // Build DOM safely: every piece of DNS data goes in as text, never as HTML.
 function h(tag, attrs = {}, ...kids) {
@@ -19,88 +21,106 @@ function h(tag, attrs = {}, ...kids) {
   for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
   return el;
 }
+function s(tag, attrs = {}, ...kids) {
+  const el = document.createElementNS(SVGNS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  for (const kid of kids) el.append(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  return el;
+}
 
 const LABEL = { pass: 'Pass', warn: 'Needs work', fail: 'Fail', unknown: 'Unknown', info: 'Optional' };
-
-function badge(grade) { return h('span', { class: `badge ${grade}` }, LABEL[grade] || grade); }
+const badge = (grade) => h('span', { class: `badge ${grade}` }, LABEL[grade] || grade);
 
 function findingList(findings) {
   if (!findings?.length) return null;
-  return h('ul', { class: 'findings' }, findings.map((f) => h('li', { class: f.level },
-    h('span', { class: 'dot', 'aria-hidden': 'true' }),
-    h('div', {}, h('p', {}, f.text), f.fix ? h('p', { class: 'fix' }, h('strong', {}, 'Fix: '), f.fix) : null))));
+  return h('ul', { class: 'findings' }, findings.map((f) => h('li', {},
+    h('span', { class: `dot ${f.level}`, 'aria-hidden': 'true' }),
+    h('div', {}, h('p', {}, h('span', { class: 'sr' }, `${LABEL[f.level] || f.level}: `), f.text),
+      f.fix ? h('p', { class: 'fix' }, h('b', {}, 'Fix: '), f.fix) : null))));
 }
 
 function recordBox(label, text) {
   if (!text) return null;
-  const pre = h('code', {}, text);
-  const copy = h('button', { class: 'copy', type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(text); copy.textContent = 'Copied'; setTimeout(() => (copy.textContent = 'Copy'), 1500); } catch { /* clipboard blocked */ } } }, 'Copy');
-  return h('div', { class: 'record' }, h('div', { class: 'record-head' }, h('span', {}, label), copy), pre);
+  const copy = h('button', { class: 'copy', type: 'button' }, 'Copy');
+  copy.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(text); copy.textContent = 'Copied'; setTimeout(() => (copy.textContent = 'Copy'), 1500); } catch { /* clipboard blocked */ }
+  });
+  return h('div', { class: 'record' }, h('div', { class: 'rh' }, h('span', {}, label), copy), h('code', {}, text));
 }
 
-function card(id, title, grade, ...body) {
-  return h('section', { class: 'card', id }, h('header', {}, h('h3', {}, title), badge(grade)), ...body);
+function rcard(id, title, grade, what, ...body) {
+  return h('section', { class: 'rcard', id, 'aria-labelledby': `${id}-h` },
+    h('header', {}, h('h3', { id: `${id}-h` }, title), badge(grade)), what ? h('p', { class: 'what' }, what) : null, ...body);
 }
 
-function spfTree(node, depth = 0) {
+function spfTree(node) {
   if (!node) return null;
-  const head = h('div', { class: 'tree-head' },
-    h('span', { class: 'tree-domain' }, node.domain),
-    node.via ? h('span', { class: 'tree-via' }, node.via) : null,
-    node.status !== 'ok' ? h('span', { class: `tree-status ${node.status}` }, { none: 'no SPF record', error: 'error', dnsfail: 'lookup failed' }[node.status] || node.status) : null);
-  const terms = node.terms?.length ? h('ul', { class: 'terms' }, node.terms.map((t) => h('li', {},
-    h('code', { class: t.counts ? 'counts' : '' }, t.raw),
-    t.counts ? h('span', { class: 'lk', title: 'Counts toward the 10-lookup limit' }, '1 lookup') : null,
-    t.note ? h('span', { class: 'note' }, t.note) : null,
-    t.child ? spfTree(t.child, depth + 1) : null))) : null;
-  return h('div', { class: 'tree' }, head, ...(node.notes || []).map((n) => h('p', { class: 'note' }, n)), terms);
+  const status = { none: 'no SPF record', error: 'error', dnsfail: 'lookup failed' }[node.status];
+  return h('div', { class: 'tree' },
+    h('div', { class: 'th' }, h('b', {}, node.domain), node.via ? h('span', { class: 'via' }, `via ${node.via}`) : null, status ? h('span', { class: 'bad' }, status) : null),
+    ...(node.notes || []).map((n) => h('p', { class: 'note' }, n)),
+    node.terms?.length ? h('ul', {}, node.terms.map((t) => h('li', {},
+      h('code', { class: t.counts ? 'counts' : '' }, t.raw),
+      t.counts ? h('span', { class: 'lk', title: 'Counts toward the 10-lookup limit' }, '1 lookup') : null,
+      t.note ? h('span', { class: 'note' }, ` ${t.note}`) : null,
+      t.child ? spfTree(t.child) : null))) : null);
+}
+
+function meter(n) {
+  const cls = n > LOOKUP_LIMIT ? 'meter over' : n >= 8 ? 'meter near' : 'meter';
+  return h('div', { class: cls, role: 'img', 'aria-label': `${n} of ${LOOKUP_LIMIT} DNS lookups used` },
+    Array.from({ length: LOOKUP_LIMIT }, (_, i) => h('i', { class: i < n ? 'on' : '' })),
+    h('span', {}, `${n} / ${LOOKUP_LIMIT} lookups`));
 }
 
 function renderSpf(r) {
-  const meter = r.root?.record ? h('div', { class: 'meter', role: 'img', 'aria-label': `${r.lookups} of ${LOOKUP_LIMIT} DNS lookups used` },
-    h('div', { class: 'meter-bar' }, h('span', { style: `width:${Math.min(100, (r.lookups / LOOKUP_LIMIT) * 100)}%`, class: r.lookups > LOOKUP_LIMIT ? 'over' : r.lookups >= 8 ? 'near' : '' })),
-    h('span', {}, `${r.lookups} / ${LOOKUP_LIMIT} lookups`), h('span', {}, `${r.voids} void`)) : null;
-  return card('spf', 'SPF', r.grade, h('p', { class: 'lede' }, 'Which servers may send mail for this domain.'),
-    meter, findingList(r.findings), recordBox(`TXT at ${r.domain}`, r.root?.record),
-    r.root?.record ? h('details', {}, h('summary', {}, 'Every include, expanded'), spfTree(r.root)) : null);
-}
-
-function renderDmarc(r) {
-  const rows = r.tags ? Object.entries(r.tags).map(([k, v]) => h('tr', {}, h('th', { scope: 'row' }, k), h('td', {}, v), h('td', {}, TAG_HELP[k] || ''))) : [];
-  return card('dmarc', 'DMARC', r.grade, h('p', { class: 'lede' }, 'What receivers should do with mail that fails SPF and DKIM, and where to send reports.'),
-    findingList(r.findings), recordBox(`TXT at ${r.queried}`, r.record),
-    rows.length ? h('details', {}, h('summary', {}, 'Every tag, explained'), h('table', {}, h('tbody', {}, rows))) : null);
+  return rcard('r-spf', 'SPF', r.grade, 'Which servers may send mail for this domain.',
+    r.root?.record ? meter(r.lookups) : null,
+    h('div', { class: 'rgrid' },
+      h('div', {}, findingList(r.findings)),
+      h('div', {}, recordBox(`TXT at ${r.domain}`, r.root?.record),
+        r.root?.record ? h('details', { class: 'more' }, h('summary', {}, 'Every include, expanded'), spfTree(r.root)) : null)));
 }
 
 const TAG_HELP = {
   v: 'Version. Always DMARC1.', p: 'Policy for this domain: none, quarantine or reject.', sp: 'Policy for subdomains.', np: 'Policy for subdomains that don\'t exist (newer DMARCbis tag).',
-  pct: 'Share of failing mail the policy applies to.', rua: 'Where daily aggregate reports go.', ruf: 'Where per-message failure reports go (few receivers send them).',
-  adkim: 'DKIM alignment: r relaxed, s strict.', aspf: 'SPF alignment: r relaxed, s strict.', fo: 'When to send failure reports.', rf: 'Failure report format.', ri: 'Seconds between aggregate reports.', t: 'Testing flag (DMARCbis).', psd: 'Public suffix domain flag (DMARCbis).',
+  pct: 'Share of failing mail the policy applies to.', rua: 'Where daily summary reports go.', ruf: 'Where per-message failure reports go (few receivers send them).',
+  adkim: 'DKIM alignment: r relaxed, s strict.', aspf: 'SPF alignment: r relaxed, s strict.', fo: 'When to send failure reports.', rf: 'Failure report format.', ri: 'Seconds between summary reports.', t: 'Testing flag (DMARCbis).', psd: 'Public suffix domain flag (DMARCbis).',
 };
+
+function renderDmarc(r) {
+  const rows = r.tags ? Object.entries(r.tags).map(([k, v]) => h('tr', {}, h('th', { scope: 'row' }, k), h('td', {}, v), h('td', {}, TAG_HELP[k] || ''))) : [];
+  return rcard('r-dmarc', 'DMARC', r.grade, 'What receivers should do with mail that fails SPF and DKIM, and where reports go.',
+    h('div', { class: 'rgrid' },
+      h('div', {}, findingList(r.findings)),
+      h('div', {}, recordBox(`TXT at ${r.queried}`, r.record),
+        rows.length ? h('details', { class: 'more' }, h('summary', {}, 'Every tag, explained'), h('table', { class: 'tags' }, h('tbody', {}, rows))) : null)));
+}
 
 function renderDkim(r, typed) {
   const keys = r.found.map((k) => h('div', { class: 'key' },
-    h('div', { class: 'key-head' }, h('code', {}, `${k.selector}._domainkey`), badge(k.grade),
-      h('span', { class: 'key-meta' }, k.revoked ? 'revoked' : `${k.keyType.toUpperCase()}${k.bits ? ` · ${k.bits} bit` : ''}${k.cname ? ` · via ${k.cname}` : ''}`)),
+    h('div', { class: 'kh' }, h('code', {}, `${k.selector}._domainkey`), badge(k.grade),
+      h('span', { class: 'km' }, k.revoked ? 'revoked' : `${k.keyType.toUpperCase()}${k.bits ? ` · ${k.bits} bit` : ''}${k.cname ? ` · via ${k.cname}` : ''}`)),
     findingList(k.findings.filter((f) => f.level !== 'pass')), recordBox(`TXT at ${k.name}`, k.record)));
-  return card('dkim', 'DKIM', r.grade,
-    h('p', { class: 'lede' }, typed.length ? `Checked ${typed.length} selector${typed.length === 1 ? '' : 's'} you entered and ${COMMON_SELECTORS.length} common ones.` : `Checked ${COMMON_SELECTORS.length} common selectors. Enter yours above for a sure answer.`),
-    findingList(r.findings), ...keys);
+  const what = typed.length
+    ? `Checked the ${typed.length} selector${typed.length === 1 ? '' : 's'} you entered and ${COMMON_SELECTORS.length} common ones.`
+    : `Checked ${COMMON_SELECTORS.length} common selectors. Enter yours above for a sure answer.`;
+  return rcard('r-dkim', 'DKIM', r.grade, what, findingList(r.findings), ...keys);
 }
 
 function renderExtras(mx, sts, tls, bimi, domain) {
-  const stsBox = h('div', { id: 'sts-policy' });
-  const bimiBox = h('div', { id: 'bimi-logo' });
-  const list = mx.hosts.length && !mx.nullMx ? h('ol', { class: 'mx' }, mx.hosts.map((m) => h('li', {}, h('code', {}, m.host), h('span', {}, ` priority ${m.pref}`)))) : null;
-  const el = h('section', { class: 'card extras', id: 'more' }, h('header', {}, h('h3', {}, 'Delivery extras'), h('span', { class: 'badge info' }, 'Bonus')),
-    h('div', { class: 'grid2' },
+  const stsBox = h('div');
+  const bimiBox = h('div');
+  const list = mx.hosts.length && !mx.nullMx ? h('ol', { class: 'mx' }, mx.hosts.map((m) => h('li', {}, m.host, h('span', {}, ` · priority ${m.pref}`)))) : null;
+  const el = rcard('r-more', 'Delivery extras', 'info', 'Where your mail is delivered, whether it travels encrypted, and your logo. All optional.',
+    h('div', { class: 'xgrid' },
       h('div', {}, h('h4', {}, 'MX ', badge(mx.grade)), findingList(mx.findings), list,
-        h('p', { class: 'small' }, mx.dnssec ? 'DNSSEC: the resolver validated these answers.' : 'DNSSEC: not validated (unsigned, or the resolver did not say).')),
+        h('p', { class: 'small' }, mx.dnssec ? 'DNSSEC: the resolver checked these answers\' signatures.' : 'DNSSEC: not checked (unsigned, or the resolver didn\'t say).')),
       h('div', {}, h('h4', {}, 'MTA-STS ', badge(sts.grade)), findingList(sts.findings), recordBox(`TXT at _mta-sts.${domain}`, sts.record), stsBox),
       h('div', {}, h('h4', {}, 'TLS-RPT ', badge(tls.grade)), findingList(tls.findings), recordBox(`TXT at _smtp._tls.${domain}`, tls.record)),
       h('div', {}, h('h4', {}, 'BIMI ', badge(bimi.grade)), findingList(bimi.findings), recordBox(`TXT at default._bimi.${domain}`, bimi.record), bimiBox)));
   if (sts.record) workerCheck(`/mta-sts?domain=${encodeURIComponent(domain)}`, stsBox, (j) => j.ok
-    ? [h('p', { class: 'ok' }, `Policy file found: mode ${j.policy.mode}, ${j.policy.mx.length} mx line${j.policy.mx.length === 1 ? '' : 's'}, max_age ${j.policy.maxAge}s.`), ...(j.warnings || []).map((w) => h('p', { class: 'warn' }, w)), recordBox(j.url, j.text)]
+    ? [h('p', { class: 'ok' }, `Policy file found: mode ${j.policy.mode}, ${j.policy.mx.length} mx line${j.policy.mx.length === 1 ? '' : 's'}, max_age ${j.policy.maxAge}s.`), ...(j.warnings || []).map((w) => h('p', { class: 'amber' }, w)), recordBox(j.url, j.text)]
     : [h('p', { class: 'bad' }, `Policy file problem: ${j.error || (j.policy?.errors || []).join(' ')}`)]);
   if (bimi.record && bimi.logo) workerCheck(`/bimi?domain=${encodeURIComponent(domain)}`, bimiBox, (j) => [
     j.svg ? h('img', { class: 'bimi', alt: 'BIMI logo', src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(j.svg), width: 64, height: 64 }) : null,
@@ -111,7 +131,7 @@ function renderExtras(mx, sts, tls, bimi, domain) {
 
 async function workerCheck(path, box, render) {
   if (!CONFIG.workerUrl) {
-    box.append(h('p', { class: 'small' }, 'Fetching this file needs the optional Worker: browsers block reading it from another site.'));
+    box.append(h('p', { class: 'small' }, 'Reading this file needs the optional helper: browsers won\'t read files from another site.'));
     return;
   }
   box.append(h('p', { class: 'small' }, 'Checking…'));
@@ -119,41 +139,62 @@ async function workerCheck(path, box, render) {
     const res = await fetch(CONFIG.workerUrl.replace(/\/$/, '') + path);
     const j = await res.json();
     box.replaceChildren(...render(j).filter(Boolean));
-  } catch { box.replaceChildren(h('p', { class: 'warn' }, 'The Worker didn\'t answer, so this part was skipped.')); }
+  } catch { box.replaceChildren(h('p', { class: 'amber' }, 'The helper didn\'t answer, so this part was skipped.')); }
+}
+
+function gradeRing(letter, score) {
+  const C = 2 * Math.PI * 48;
+  const arc = s('circle', { class: 'arc', cx: 56, cy: 56, r: 48, 'stroke-dasharray': C.toFixed(1), 'stroke-dashoffset': C.toFixed(1) });
+  const svg = s('svg', { viewBox: '0 0 112 112', 'aria-hidden': 'true' }, s('circle', { class: 'ring', cx: 56, cy: 56, r: 48 }), arc, s('text', { x: 56, y: 58 }, letter));
+  requestAnimationFrame(() => requestAnimationFrame(() => arc.setAttribute('stroke-dashoffset', (C * (1 - score / 100)).toFixed(1))));
+  return h('div', { class: `grade g${letter}`, role: 'img', 'aria-label': `Grade ${letter}, ${score} out of 100` }, svg, h('small', {}, `${score} / 100`));
 }
 
 function renderSummary(domain, spf, dkim, dmarc) {
   const g = overall({ spf, dmarc, dkim });
-  const line = g.letter === 'A' ? 'Strong. Spoofing this domain is hard.' : g.letter === 'B' ? 'Good, with a few things to tighten.' : g.letter === 'C' ? 'Partly protected. Others can still spoof this domain in places.' : 'Weak. This domain is easy to spoof.';
-  return h('section', { class: 'summary', 'aria-live': 'polite' },
-    h('div', { class: `grade g${g.letter}` }, g.letter),
+  const line = g.letter === 'A' ? 'Strong. Forging mail from this domain is hard.'
+    : g.letter === 'B' ? 'Good, with a few things to tighten.'
+    : g.letter === 'C' ? 'Partly protected. Forged mail can still get through in places.'
+    : 'Weak. Forged mail from this domain would likely be delivered.';
+  return h('div', { class: 'summary' }, gradeRing(g.letter, g.score),
     h('div', {}, h('h2', {}, domain), h('p', {}, line),
-      h('ul', { class: 'pills' }, [['SPF', spf.grade, '#spf'], ['DKIM', dkim.grade, '#dkim'], ['DMARC', dmarc.grade, '#dmarc']].map(([n, gr, href]) => h('li', {}, h('a', { href, class: `pill ${gr}` }, `${n}: ${LABEL[gr]}`))))));
+      h('ul', { class: 'pills' }, [['SPF', spf.grade, '#r-spf'], ['DKIM', dkim.grade, '#r-dkim'], ['DMARC', dmarc.grade, '#r-dmarc']]
+        .map(([n, gr, href]) => h('li', {}, h('a', { href, class: `pill ${gr}` }, h('i', { 'aria-hidden': 'true' }), `${n}: ${LABEL[gr]}`))))));
+}
+
+function loading(domain) {
+  const ring = s('svg', { viewBox: '0 0 40 40', 'aria-hidden': 'true' },
+    s('circle', { cx: 20, cy: 20, r: 16, fill: 'none', stroke: 'var(--clay)', 'stroke-width': 4 }),
+    s('circle', { cx: 20, cy: 20, r: 16, fill: 'none', stroke: 'var(--accent)', 'stroke-width': 4, 'stroke-linecap': 'round', 'stroke-dasharray': '30 100' },
+      s('animateTransform', { attributeName: 'transform', type: 'rotate', from: '0 20 20', to: '360 20 20', dur: '0.9s', repeatCount: 'indefinite' })));
+  return h('p', { class: 'loading' }, ring, `Reading ${domain}'s records…`);
 }
 
 async function run(domain, selectorText) {
+  const band = $('#report');
   const out = $('#results');
   const typed = parseSelectors(selectorText);
-  out.replaceChildren(h('p', { class: 'loading' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), `Checking ${domain}…`));
+  band.hidden = false;
+  out.replaceChildren(loading(domain));
+  band.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
   const resolve = makeResolver({ workerUrl: CONFIG.workerUrl });
   const [spf, dmarc, dkim, mx, sts, tls, bimi] = await Promise.all([
     checkSpf(domain, resolve), checkDmarc(domain, resolve), checkDkim(domain, resolve, { selectors: typed }),
     checkMx(domain, resolve), checkMtaStsDns(domain, resolve), checkTlsRpt(domain, resolve), checkBimiDns(domain, resolve),
   ]);
-  const allFailed = [spf, dmarc].every((r) => r.grade === 'unknown') && mx.grade === 'unknown';
-  if (allFailed) {
-    out.replaceChildren(h('div', { class: 'card' }, h('h3', {}, 'DNS lookups failed'),
-      h('p', {}, 'This browser couldn\'t reach Cloudflare\'s or Google\'s public DNS. A privacy extension or a company network may be blocking them.'),
-      h('p', {}, CONFIG.workerUrl ? 'The Worker fallback didn\'t answer either.' : 'Try another network, or set up the optional Worker as a fallback.')));
+  if ([spf, dmarc, mx].every((r) => r.grade === 'unknown')) {
+    out.replaceChildren(rcard('r-err', 'The DNS lookups failed', 'unknown', null,
+      h('p', {}, 'This browser couldn\'t reach Cloudflare\'s or Google\'s public DNS. A privacy add-on or a company network may be blocking them.'),
+      h('p', {}, CONFIG.workerUrl ? 'The backup helper didn\'t answer either.' : 'Try another network, or turn on the optional helper as a backup.')));
     return;
   }
   out.replaceChildren(renderSummary(domain, spf, dkim, dmarc), renderSpf(spf), renderDkim(dkim, typed), renderDmarc(dmarc), renderExtras(mx, sts, tls, bimi, domain));
-  out.focus();
+  out.focus({ preventScroll: true });
 }
 
 function start() {
-  document.title = `${CONFIG.name}: check SPF, DKIM and DMARC`;
-  const form = $('#check');
+  const form = $('#check-form');
+  if (!form) return;
   const params = new URLSearchParams(location.search);
   if (params.get('domain')) $('#domain').value = params.get('domain');
   if (params.get('selectors')) $('#selectors').value = params.get('selectors');
@@ -165,28 +206,14 @@ function start() {
     $('#domain-error').textContent = '';
     const sel = $('#selectors').value.trim();
     const q = new URLSearchParams({ domain }); if (sel) q.set('selectors', sel);
-    history.replaceState(null, '', `?${q}`);
+    history.replaceState(null, '', `?${q}#report`);
     run(domain, sel);
   });
+  document.querySelectorAll('[data-try]').forEach((b) => b.addEventListener('click', () => {
+    $('#domain').value = b.dataset.try; $('#selectors').value = '';
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+  }));
   if (params.get('domain')) form.dispatchEvent(new Event('submit', { cancelable: true }));
-  setupBrand();
-}
-
-async function setupBrand() {
-  const share = (u) => () => window.open(u, '_blank', 'noopener');
-  const page = location.origin + location.pathname;
-  const text = encodeURIComponent(`${CONFIG.name}: check any domain's SPF, DKIM and DMARC in the browser`);
-  $('#share-li')?.addEventListener('click', share(`https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(page)}`));
-  $('#share-bsky')?.addEventListener('click', share(`https://bsky.app/intent/compose?text=${text}%20${encodeURIComponent(page)}`));
-  $('#share-x')?.addEventListener('click', share(`https://twitter.com/intent/tweet?text=${text}&url=${encodeURIComponent(page)}`));
-  $('#share-copy')?.addEventListener('click', async (e) => { try { await navigator.clipboard.writeText(page); e.currentTarget.textContent = 'Link copied'; } catch { /* blocked */ } });
-  document.querySelectorAll('[data-repo-link]').forEach((a) => (a.href = `https://github.com/${CONFIG.repo}`));
-  try {
-    const res = await fetch(`https://api.github.com/repos/${CONFIG.repo}`, { headers: { accept: 'application/vnd.github+json' } });
-    if (!res.ok) return;
-    const j = await res.json();
-    document.querySelectorAll('[data-stars]').forEach((el) => (el.textContent = Number(j.stargazers_count || 0).toLocaleString()));
-  } catch { /* star count is decoration */ }
 }
 
 start();

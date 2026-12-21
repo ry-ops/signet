@@ -39,14 +39,20 @@ Cloudflare Workers can't use port 25.
 ## Run it locally
 
 ```sh
-npm test          # 33 unit tests, no dependencies
-npm run serve     # http://localhost:8080
+npm test          # unit and page tests, no dependencies
+npm run serve     # http://localhost:8080 (unbuilt, styles linked)
+node scripts/build.mjs _site   # what GitHub Pages serves: styles inlined
 ```
+
+The page follows the ry-ops project site playbook (the proxmox-mcp-server site is the
+current benchmark): ry-ops.dev palette and fonts, light and dark mode, three animated
+drawings with still frames and a Pause motion control, JSON-LD, llms.txt and a social card.
+`scripts/og.svg` is the source of `site/og.png` (`rsvg-convert -w 1200 -h 630 scripts/og.svg -o site/og.png`).
 
 ## Layout
 
 ```
-site/            the static site (GitHub Pages serves this folder)
+site/            the static site (scripts/build.mjs turns it into what Pages serves)
   js/dns.js      DNS-over-HTTPS client with fallback
   js/spf.js      SPF parsing, include expansion, lookup counting
   js/dkim.js     DKIM selectors and key-size reading
