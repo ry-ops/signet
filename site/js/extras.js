@@ -62,20 +62,3 @@ export async function checkBimiDns(domain, resolve, selector = 'default') {
   }
   return { record: recs[0] || null, logo, vmc, findings, grade: recs.length ? grade(findings) : 'info' };
 }
-
-/** Overall letter grade from the three main checks. */
-export function overall({ spf, dmarc, dkim }) {
-  let score = 0;
-  const pts = { pass: 1, warn: 0.5, fail: 0, unknown: 0.5 };
-  score += 30 * (pts[spf?.grade] ?? 0);
-  score += 30 * (pts[dkim?.grade] ?? 0);
-  // DMARC policy strength matters most.
-  if (dmarc?.record) {
-    const p = dmarc.policy;
-    const base = p === 'reject' ? 40 : p === 'quarantine' ? 34 : 20;
-    score += dmarc.grade === 'fail' ? Math.min(base, 10) : base - (dmarc.grade === 'warn' && p !== 'none' ? 4 : 0);
-  }
-  score = Math.round(score);
-  const letter = score >= 90 ? 'A' : score >= 75 ? 'B' : score >= 60 ? 'C' : score >= 40 ? 'D' : 'F';
-  return { score, letter };
-}

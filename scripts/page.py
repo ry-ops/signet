@@ -23,6 +23,8 @@ FAQ = [
   "DKIM keys live at selector._domainkey.yourdomain, and DNS has no way to list selectors. Signet tries 40 names that big mail providers use. If yours is different, enter the s= value from the DKIM-Signature header of a message you sent."),
  ("Which DMARC policy should I use?",
   "Start at p=none with a rua= address so you get reports. Once the reports show your real senders passing, move to p=quarantine, then p=reject. Gmail and Yahoo ask bulk senders for at least p=none."),
+ ("How do I get my score to 100?",
+  "Check your domain, then work down the list under How do I get to 100? in the report. Each step says how many points it is worth and gives the exact record to paste. Do them in order: the DMARC policy steps come last because they change what happens to real mail."),
  ("Does Signet keep the domains I check?",
   "No. Your browser asks Cloudflare's public DNS, or Google's if that fails, directly. Signet has no database and no server of its own that sees your lookups."),
  ("What can't Signet check?",
@@ -32,15 +34,17 @@ HOWTO = [
  ("Enter the domain", "Type the part after the @ in your email address, like example.com."),
  ("Add your DKIM selector", "Optional. Copy the s= value from the DKIM-Signature header of a message you sent."),
  ("Press Check", "Signet looks up the records with public DNS and grades SPF, DKIM and DMARC."),
- ("Fix what's flagged", "Each problem comes with the change to make in your DNS."),
+ ("Work toward 100", "Follow the steps in order; each gives the exact DNS record to paste."),
 ]
+SCORE = [('SPF', 'One valid SPF record', 10), ('SPF', 'Within 10 lookups', 5), ('SPF', 'Ends in ~all or -all', 5), ('SPF', 'No ptr, no empty lookups', 5), ('DKIM', 'A DKIM key found', 15), ('DKIM', 'Keys 2048-bit, not in testing', 10), ('DMARC', 'One valid DMARC record', 10), ('DMARC', 'Reports requested and allowed', 5), ('DMARC', 'Policy on all mail (pct=100)', 5), ('DMARC', 'Subdomains not weaker', 5), ('DMARC', 'Policy quarantine or reject', 10), ('DMARC', 'Policy reject', 5), ('Extras', 'MTA-STS published', 5), ('Extras', 'TLS-RPT published', 5)]
+
 PIPE = [
  ("Your browser", "The checks run here. Nothing goes to a server of mine.", False),
  ("Public DNS", "Cloudflare's 1.1.1.1 answers, with Google's as a backup.", False),
  ("SPF", "Every include is expanded and every lookup counted.", True),
  ("DKIM", "Your selectors plus 40 common ones; key size read from the key.", True),
  ("DMARC", "Every tag read; outside report addresses checked for permission.", True),
- ("Grade", "A to F, with the fix for each problem in plain words.", False),
+ ("Grade", "A score out of 100, with the steps and records to reach 100.", False),
 ]
 
 def esc(s): return html.escape(s, quote=True)
@@ -123,7 +127,7 @@ def head(title=TITLE, desc=DESC, url=SITE, robots="index, follow, max-image-prev
 </head>"""
 
 def header(home="./"):
-    links = [("#check", "Check", False), ("#what", "What they do", True), ("#spf-limit", "SPF limit", True), ("#dmarc", "DMARC", True), ("#how", "How it works", True), ("#faq", "FAQ", False)]
+    links = [("#check", "Check", False), ("#what", "What they do", True), ("#spf-limit", "SPF limit", True), ("#dmarc", "DMARC", True), ("#score", "Score", True), ("#how", "How it works", True), ("#faq", "FAQ", False)]
     items = "\n".join(f'<li{" class=opt" if o else ""}><a href="{home if home!="./" else ""}{h}">{l}</a></li>' for h, l, o in links)
     return f"""<body>
 <a class="skip" href="#main">Skip to content</a>
@@ -141,7 +145,7 @@ def header(home="./"):
 </header>"""
 
 def footer():
-    tools = [("Check a domain", "#check"), ("What they do", "#what"), ("The SPF lookup limit", "#spf-limit"), ("DMARC policies", "#dmarc"), ("FAQ", "#faq")]
+    tools = [("Check a domain", "#check"), ("What they do", "#what"), ("The SPF lookup limit", "#spf-limit"), ("DMARC policies", "#dmarc"), ("How the score works", "#score"), ("FAQ", "#faq")]
     proj = [("Source on GitHub", REPO), ("How it's built (ADR-001)", REPO + "/blob/main/docs/adr/ADR-001-browser-first.md"), ("Optional Worker", REPO + "/blob/main/worker/README.md"), ("Report a problem", REPO + "/issues")]
     mach = [("llms.txt", "llms.txt"), ("llms-full.txt", "llms-full.txt"), ("sitemap.xml", "sitemap.xml")]
     col = lambda t, ls: f'<div><h2>{t}</h2><ul>' + "".join(f'<li><a href="{h}">{n}</a></li>' for n, h in ls) + '</ul></div>'
@@ -165,15 +169,19 @@ def footer():
 </html>
 """
 
+SCORE_SEC = '\n<section class="band" id="score" aria-labelledby="score-h">\n<div class="wrap">\n<span class="run"><b>004</b> / Score</span>\n<div class="split">\n<div>\n<h2 id="score-h">How is the score worked out, and how do I get to 100?</h2>\n</div>\n<div>\n<p class="lede">The score is 100 points split into fourteen small checks. Every report lists the ones you\'re missing, in a safe order, with the exact record to paste for each.</p>\n<p class="intro">The order matters. Tightening DMARC before your real senders pass SPF or DKIM sends your own mail to spam, so the policy steps always come last, after the reports have had time to show who sends as you.</p>\n</div>\n</div>\n<table class="tbl stack scoretbl">\n<caption>Where the 100 points come from</caption>\n<thead><tr><th scope="col">Area</th><th scope="col">Check</th><th scope="col" class="num">Points</th></tr></thead>\n<tbody>{rows}</tbody>\n</table>\n</div>\n</section>\n'
+
 def landing():
     cards = [("spf", "SPF", "Who may send", "A list of the servers allowed to send mail for your domain. Receivers check the sending server against it."),
              ("dkim", "DKIM", "The seal", "A signature on every message, made with a key only your mail service holds. It proves the message wasn't changed."),
              ("dmarc", "DMARC", "The rule", "Tells receivers what to do when SPF and DKIM both fail for your From address, and sends you reports."),
              ("extras", "And the rest", "Delivery extras", "MX, MTA-STS, TLS-RPT and BIMI: where your mail goes, whether it's encrypted on the way, and your logo.")]
-    cards_html = "".join(f'<li><span class="n">{i+1:03d}</span>{art.icon(k)}<h3>{t}</h3><p>{d}</p><span class="tag">{s}</span></li>' for i, (k, t, s, d) in enumerate(cards))
+    cards_html = "".join(f'<li>{art.icon(k)}<h3>{t}</h3><p>{d}</p><span class="tag">{s}</span></li>' for i, (k, t, s, d) in enumerate(cards))
     pipe = "".join(f'<li{" class=gate" if g else ""}><h3>{n}</h3><p>{d}</p></li>' for n, d, g in PIPE)
     faq = "".join(f'<div id="faq-{i+1}"><h3>{esc(q)}</h3><p>{esc(a)}</p></div>' for i, (q, a) in enumerate(FAQ))
     steps = "".join(f'<li><div><h3>{esc(n)}</h3><p>{esc(t)}</p></div></li>' for n, t in HOWTO)
+    rows = "".join(f'<tr><th scope="row">{a}</th><td>{esc(c)}</td><td class="num">{p}</td></tr>' for a, c, p in SCORE)
+    score_sec = SCORE_SEC.replace("{rows}", rows)
     return head() + header() + f"""
 <main id="main">
 <section class="hero" id="check" aria-labelledby="h1">
@@ -222,14 +230,14 @@ def landing():
 
 <section class="res-band" id="report" aria-label="Results" hidden>
 <div class="wrap">
-<span class="run"><b>001</b> / Report</span>
+<span class="run">Your report</span>
 <div id="results" tabindex="-1" aria-live="polite"></div>
 </div>
 </section>
 
 <section class="band alt" id="what" aria-labelledby="what-h">
 <div class="wrap">
-<span class="run"><b>002</b> / The three records</span>
+<span class="run"><b>001</b> / The three records</span>
 <h2 id="what-h">What do SPF, DKIM and DMARC each do?</h2>
 <p class="lede">Each answers one question a receiving mail server asks before it trusts a message that says it's from you. You need all three for the answers to mean anything.</p>
 <ul class="cards" data-reveal>{cards_html}</ul>
@@ -238,7 +246,7 @@ def landing():
 
 <section class="band" id="spf-limit" aria-labelledby="spf-h">
 <div class="wrap">
-<span class="run"><b>003</b> / SPF</span>
+<span class="run"><b>002</b> / SPF</span>
 <div class="split">
 <div>
 <h2 id="spf-h">What is the SPF 10-lookup limit?</h2>
@@ -258,7 +266,7 @@ def landing():
 
 <section class="band alt" id="dmarc" aria-labelledby="dmarc-h">
 <div class="wrap">
-<span class="run"><b>004</b> / DMARC</span>
+<span class="run"><b>003</b> / DMARC</span>
 <div class="split">
 <div>
 <h2 id="dmarc-h">Which DMARC policy should I use?</h2>
@@ -276,7 +284,8 @@ def landing():
 </div>
 </section>
 
-<section class="band" id="how" aria-labelledby="how-h">
+{score_sec}
+<section class="band alt" id="how" aria-labelledby="how-h">
 <div class="wrap">
 <span class="run"><b>005</b> / How it works</span>
 <h2 id="how-h">How does Signet check a domain without a server?</h2>
@@ -288,7 +297,7 @@ def landing():
 </div>
 </section>
 
-<section class="band alt" id="faq" aria-labelledby="faq-h">
+<section class="band" id="faq" aria-labelledby="faq-h">
 <div class="wrap">
 <span class="run"><b>006</b> / Questions</span>
 <h2 id="faq-h">Questions people ask</h2>

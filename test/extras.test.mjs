@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkMx, checkMtaStsDns, checkTlsRpt, checkBimiDns, overall } from '../site/js/extras.js';
+import { checkMx, checkMtaStsDns, checkTlsRpt, checkBimiDns } from '../site/js/extras.js';
 import { zoneResolver } from './zone.mjs';
 
 test('MX, null MX and missing MX', async () => {
@@ -21,10 +21,4 @@ test('MTA-STS, TLS-RPT and BIMI records', async () => {
   const b = await checkBimiDns('x.com', z);
   assert.equal(b.logo, 'https://x.com/logo.svg'); assert.equal(b.vmc, null);
   assert.equal((await checkMtaStsDns('y.com', z)).grade, 'info');
-});
-
-test('overall grade', () => {
-  assert.equal(overall({ spf: { grade: 'pass' }, dkim: { grade: 'pass' }, dmarc: { record: 'x', policy: 'reject', grade: 'pass' } }).letter, 'A');
-  assert.equal(overall({ spf: { grade: 'pass' }, dkim: { grade: 'pass' }, dmarc: { record: 'x', policy: 'none', grade: 'warn' } }).letter, 'B');
-  assert.equal(overall({ spf: { grade: 'fail' }, dkim: { grade: 'unknown' }, dmarc: { grade: 'fail' } }).letter, 'F');
 });
