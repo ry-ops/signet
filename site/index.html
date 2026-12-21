@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Signet: check SPF, DKIM and DMARC</title>
+<meta name="description" content="Signet checks a domain's SPF, DKIM and DMARC records right in your browser. It counts SPF lookups, finds DKIM keys and their size, explains the DMARC policy, and tells you how to fix what's wrong.">
+<meta name="theme-color" content="#14110f">
+<link rel="canonical" href="https://ry-ops.github.io/signet/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Signet: check SPF, DKIM and DMARC">
+<meta property="og:description" content="Paste a domain and see, in plain words, whether its mail can be spoofed and how to fix it.">
+<meta property="og:url" content="https://ry-ops.github.io/signet/">
+<meta name="twitter:card" content="summary">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@graph": [
+    {
+      "@type": "WebApplication",
+      "name": "Signet",
+      "url": "https://ry-ops.github.io/signet/",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "Any (web browser)",
+      "description": "Free SPF, DKIM and DMARC checker that runs in the browser using public DNS-over-HTTPS.",
+      "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
+      "author": { "@type": "Person", "name": "Ryan", "url": "https://ry-ops.dev" }
+    },
+    {
+      "@type": "FAQPage",
+      "mainEntity": [
+        { "@type": "Question", "name": "What does Signet check?", "acceptedAnswer": { "@type": "Answer", "text": "SPF (including the 10 DNS lookup limit), DKIM keys and their size, the DMARC policy and report addresses, plus MX, MTA-STS, TLS-RPT and BIMI records." } },
+        { "@type": "Question", "name": "Why can't Signet find my DKIM key?", "acceptedAnswer": { "@type": "Answer", "text": "DKIM keys live under a selector name that DNS won't list. Signet tries common selectors; for a sure answer, enter the s= value from the DKIM-Signature header of a message you sent." } },
+        { "@type": "Question", "name": "What is the SPF 10 lookup limit?", "acceptedAnswer": { "@type": "Answer", "text": "RFC 7208 lets an SPF check make at most 10 DNS lookups across include, a, mx, ptr, exists and redirect. Past that, receivers return a permanent error and SPF fails for every message." } },
+        { "@type": "Question", "name": "Does Signet store the domains I check?", "acceptedAnswer": { "@type": "Answer", "text": "No. Lookups go straight from your browser to Cloudflare's or Google's public DNS. Signet has no server of its own that sees them." } }
+      ]
+    }
+  ]
+}
+</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the checker</a>
+<header class="top">
+  <a class="brand" href="./" aria-label="Signet home">
+    <svg viewBox="0 0 32 32" width="28" height="28" aria-hidden="true"><circle cx="16" cy="16" r="13" class="seal"/><path d="M10 17l4 4 8-9" class="seal-mark"/></svg>
+    <span>Signet</span>
+  </a>
+  <nav>
+    <a href="#faq">FAQ</a>
+    <a data-repo-link href="https://github.com/ry-ops/signet" class="star"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M8 .8l2.2 4.6 5 .7-3.6 3.5.9 5L8 12.2 3.5 14.6l.9-5L.8 6.1l5-.7z"/></svg> Star <span data-stars>·</span></a>
+  </nav>
+</header>
+
+<main id="main">
+  <section class="hero">
+    <div class="hero-copy">
+      <p class="eyebrow">SPF · DKIM · DMARC</p>
+      <h1>Can someone send mail as your domain?</h1>
+      <p class="sub">Signet reads your domain's mail records, checks them against the rules receivers use, and tells you in plain words what to fix. It runs in your browser. Nothing is stored.</p>
+    </div>
+    <svg class="hero-art" viewBox="0 0 320 220" role="img" aria-label="An envelope with SPF, DKIM and DMARC checks, sealed with a signet stamp">
+      <rect class="env" x="20" y="40" width="240" height="150" rx="10"/>
+      <path class="env flap" d="M20 50 L140 130 L260 50"/>
+      <g class="row r1"><circle cx="52" cy="160" r="7"/><text x="66" y="165">SPF</text></g>
+      <g class="row r2"><circle cx="122" cy="160" r="7"/><text x="136" y="165">DKIM</text></g>
+      <g class="row r3"><circle cx="196" cy="160" r="7"/><text x="210" y="165">DMARC</text></g>
+      <g class="stamp">
+        <circle cx="262" cy="70" r="34"/>
+        <circle class="inner" cx="262" cy="70" r="24"/>
+        <path class="tick" d="M250 71 l8 8 l16 -18"/>
+      </g>
+    </svg>
+  </section>
+
+  <form id="check" class="check" autocomplete="off" novalidate>
+    <div class="field">
+      <label for="domain">Domain</label>
+      <input id="domain" name="domain" type="text" inputmode="url" placeholder="example.com" spellcheck="false" autocapitalize="off" required aria-describedby="domain-error">
+      <p id="domain-error" class="error" role="alert"></p>
+    </div>
+    <div class="field">
+      <label for="selectors">DKIM selectors <span class="opt">optional</span></label>
+      <input id="selectors" name="selectors" type="text" placeholder="selector1, google" spellcheck="false" autocapitalize="off">
+      <p class="hint">Find it as <code>s=</code> in the DKIM-Signature header of a message you sent.</p>
+    </div>
+    <button type="submit">Check</button>
+  </form>
+
+  <div id="results" tabindex="-1" aria-live="polite"></div>
+
+  <section id="faq" class="faq">
+    <h2>Questions people ask</h2>
+    <details><summary>What do SPF, DKIM and DMARC each do?</summary>
+      <p><strong>SPF</strong> lists the servers allowed to send mail for your domain. <strong>DKIM</strong> signs each message with a key you publish, so receivers can tell it wasn't changed. <strong>DMARC</strong> ties the two to the address people see in the From line, tells receivers what to do when both fail, and sends you reports.</p></details>
+    <details><summary>What is the SPF 10 lookup limit?</summary>
+      <p>RFC 7208 allows at most 10 DNS lookups while checking SPF. Every <code>include</code>, <code>a</code>, <code>mx</code>, <code>ptr</code>, <code>exists</code> and <code>redirect</code> counts, including the ones inside your providers' records. Go over and SPF fails for every message. Signet expands every include and counts them.</p></details>
+    <details><summary>Why can't Signet find my DKIM key?</summary>
+      <p>DKIM keys sit at <code>selector._domainkey.yourdomain</code>, and DNS has no way to list selectors. Signet tries the names big providers use. If yours is different, enter the <code>s=</code> value from a sent message's DKIM-Signature header.</p></details>
+    <details><summary>Which DMARC policy should I use?</summary>
+      <p>Start at <code>p=none</code> with a <code>rua=</code> address so you get reports. When the reports show your real senders passing, move to <code>p=quarantine</code>, then <code>p=reject</code>. Gmail and Yahoo require at least <code>p=none</code> for bulk senders.</p></details>
+    <details><summary>Does Signet keep the domains I check?</summary>
+      <p>No. Your browser asks Cloudflare's public DNS (1.1.1.1), or Google's if that fails, directly. Signet has no database. The optional Worker, if it's turned on, fetches MTA-STS and BIMI files and keeps nothing.</p></details>
+    <details><summary>What can't Signet check?</summary>
+      <p>It can't connect to your mail server over SMTP to test STARTTLS, because browsers can't and Cloudflare Workers can't open port 25. It also can't see how a specific message was signed; for that, read the Authentication-Results header of a message you received.</p></details>
+  </section>
+
+  <section class="share" aria-label="Share Signet">
+    <p>Useful? Pass it on.</p>
+    <div>
+      <button type="button" id="share-li">LinkedIn</button>
+      <button type="button" id="share-bsky">Bluesky</button>
+      <button type="button" id="share-x">X</button>
+      <button type="button" id="share-copy">Copy link</button>
+      <a data-repo-link href="https://github.com/ry-ops/signet" class="button">Star on GitHub · <span data-stars>·</span></a>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <p>Hi, I'm Ryan, and ry-ops is the name I make things under. I built Signet because checking mail records shouldn't need an account or a sales call. More of my work is at <a href="https://ry-ops.dev">ry-ops.dev</a>.</p>
+  <p class="small">Signet reads public DNS only. Results describe what receivers should do under the RFCs; each mail provider makes its own final call.</p>
+</footer>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

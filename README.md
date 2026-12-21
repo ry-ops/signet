@@ -1,3 +1,68 @@
 # Signet
 
-Check a domain's SPF, DKIM and DMARC records in the browser. The first version is coming in a pull request.
+**Check a domain's SPF, DKIM and DMARC records, in your browser.**
+
+Live site: https://ry-ops.github.io/signet/
+
+Paste a domain and Signet tells you, in plain words, whether others can send
+mail as that domain and what to change.
+
+## What it checks
+
+- **SPF**: finds the record, expands every `include` and `redirect`, counts DNS
+  lookups against the 10-lookup limit and "void" lookups against the limit of 2,
+  flags `+all`, `?all`, `ptr`, multiple records, loops and broken includes.
+- **DKIM**: checks the selectors you enter plus about 40 common provider
+  selectors, reads the RSA key size from the public key, flags revoked keys,
+  test mode and keys under 2048 bits.
+- **DMARC**: reads every tag, explains the policy, checks subdomain policy and
+  `pct`, and checks that outside report addresses have published permission
+  (`<domain>._report._dmarc.<their-domain>`).
+- **Extras**: MX (including null MX), MTA-STS, TLS-RPT, BIMI and the DNSSEC flag.
+- An overall A–F grade with a fix for each problem.
+
+Links are shareable: `?domain=example.com&selectors=selector1`.
+
+## How it works
+
+Everything runs in the browser against Cloudflare's public DNS-over-HTTPS JSON
+API, with Google's as a fallback. Nothing is stored and there is no backend.
+
+An optional Cloudflare Worker (`worker/`) adds the two checks a browser can't
+do on its own: reading the MTA-STS policy file and the BIMI logo, which live on
+other sites without CORS. See [worker/README.md](worker/README.md) and
+[ADR-001](docs/adr/ADR-001-browser-first.md).
+
+There is no SMTP/STARTTLS test: browsers can't open raw connections and
+Cloudflare Workers can't use port 25.
+
+## Run it locally
+
+```sh
+npm test          # 33 unit tests, no dependencies
+npm run serve     # http://localhost:8080
+```
+
+## Layout
+
+```
+site/            the static site (GitHub Pages serves this folder)
+  js/dns.js      DNS-over-HTTPS client with fallback
+  js/spf.js      SPF parsing, include expansion, lookup counting
+  js/dkim.js     DKIM selectors and key-size reading
+  js/dmarc.js    DMARC parsing and report-permission checks
+  js/extras.js   MX, MTA-STS, TLS-RPT, BIMI and the overall grade
+  js/config.js   name, repo and optional Worker URL
+worker/          optional Cloudflare Worker
+test/            node --test unit tests
+docs/adr/        decisions
+```
+
+## Support
+
+If Signet saves you time: [GitHub Sponsors](https://github.com/sponsors/ry-ops)
+or [Ko-fi](https://ko-fi.com/ryops).
+
+Made by Ryan under the ry-ops name. More at [ry-ops.dev](https://ry-ops.dev).
+
+MIT licensed.
