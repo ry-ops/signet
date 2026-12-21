@@ -69,3 +69,17 @@ test('build inlines the stylesheet', () => {
   assert.ok(readFileSync('/tmp/signet-build-test/404.html', 'utf8').includes('url(/signet/fonts/'));
   for (const f of ['.nojekyll', 'robots.txt', 'sitemap.xml', 'llms.txt', 'llms-full.txt', 'og.png', 'favicon.svg', 'ry-ops.png']) assert.ok(existsSync(`/tmp/signet-build-test/${f}`), f);
 });
+
+test('the score table on the page matches the scoring code', async () => {
+  const { scoreReport, LABELS } = await import('../site/js/score.js');
+  const sc = scoreReport({ domain: 'x.com', spf: {}, dkim: {}, dmarc: {}, mx: { hosts: [] } });
+  const rows = [...page.matchAll(/<tr><th scope="row">(\w+)<\/th><td>([^<]+)<\/td><td class="num">(\d+)<\/td><\/tr>/g)]
+    .map(([, a, c, p]) => [a, c.replace(/&#x27;/g, "'"), +p]);
+  assert.deepEqual(rows, sc.items.map((i) => [i.area, LABELS[i.id], i.max]));
+  assert.equal(rows.reduce((n, r) => n + r[2], 0), 100);
+});
+
+test('section numbers run in order with no gaps', () => {
+  const nums = [...page.matchAll(/<span class="run"><b>(\d{3})<\/b>/g)].map((m) => +m[1]);
+  assert.deepEqual(nums, nums.map((_, i) => i));
+});

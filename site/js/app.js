@@ -4,7 +4,8 @@ import { makeResolver, cleanDomain, isValidDomain } from './dns.js';
 import { checkSpf, LOOKUP_LIMIT } from './spf.js';
 import { checkDmarc } from './dmarc.js';
 import { checkDkim, parseSelectors, COMMON_SELECTORS } from './dkim.js';
-import { checkMx, checkMtaStsDns, checkTlsRpt, checkBimiDns, overall } from './extras.js';
+import { checkMx, checkMtaStsDns, checkTlsRpt, checkBimiDns } from './extras.js';
+import { scoreReport } from './score.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -50,7 +51,7 @@ function recordBox(label, text) {
 
 function rcard(id, title, grade, what, ...body) {
   return h('section', { class: 'rcard', id, 'aria-labelledby': `${id}-h` },
-    h('header', {}, h('h3', { id: `${id}-h` }, title), badge(grade)), what ? h('p', { class: 'what' }, what) : null, ...body);
+    h('header', {}, h('h3', { id: `${id}-h` }, title), grade ? badge(grade) : null), what ? h('p', { class: 'what' }, what) : null, ...body);
 }
 
 function spfTree(node) {
@@ -150,16 +151,56 @@ function gradeRing(letter, score) {
   return h('div', { class: `grade g${letter}`, role: 'img', 'aria-label': `Grade ${letter}, ${score} out of 100` }, svg, h('small', {}, `${score} / 100`));
 }
 
-function renderSummary(domain, spf, dkim, dmarc) {
-  const g = overall({ spf, dmarc, dkim });
-  const line = g.letter === 'A' ? 'Strong. Forging mail from this domain is hard.'
-    : g.letter === 'B' ? 'Good, with a few things to tighten.'
-    : g.letter === 'C' ? 'Partly protected. Forged mail can still get through in places.'
+function renderSummary(domain, spf, dkim, dmarc, sc) {
+  const line = sc.score === 100 ? 'Full marks. Forging mail from this domain is as hard as DNS can make it.'
+    : sc.letter === 'A' ? 'Strong. Forging mail from this domain is hard.'
+    : sc.letter === 'B' ? 'Good, with a few things to tighten.'
+    : sc.letter === 'C' ? 'Partly protected. Forged mail can still get through in places.'
     : 'Weak. Forged mail from this domain would likely be delivered.';
-  return h('div', { class: 'summary' }, gradeRing(g.letter, g.score),
+  return h('div', { class: 'summary' }, gradeRing(sc.letter, sc.score),
     h('div', {}, h('h2', {}, domain), h('p', {}, line),
       h('ul', { class: 'pills' }, [['SPF', spf.grade, '#r-spf'], ['DKIM', dkim.grade, '#r-dkim'], ['DMARC', dmarc.grade, '#r-dmarc']]
-        .map(([n, gr, href]) => h('li', {}, h('a', { href, class: `pill ${gr}` }, h('i', { 'aria-hidden': 'true' }), `${n}: ${LABEL[gr]}`))))));
+        .map(([n, gr, href]) => h('li', {}, h('a', { href, class: `pill ${gr}` }, h('i', { 'aria-hidden': 'true' }), `${n}: ${LABEL[gr]}`))),
+        sc.steps.length ? h('li', {}, h('a', { href: '#r-path', class: 'pill up' }, `How to reach 100 (+${100 - sc.score})`)) : null)));
+}
+
+const EFFORT = { quick: 'One DNS record', 'some work': 'Some setup', careful: 'Take it slowly' };
+const RISK = { safe: null, watch: 'Check first', blocks: 'Can stop real mail' };
+
+function pathRecord(r) {
+  const label = r.type === 'FILE' ? `File at ${r.host}` : `${r.type} record · name ${r.host}`;
+  return h('div', {}, recordBox(label, r.value), r.note ? h('p', { class: 'small' }, r.note) : null);
+}
+
+function renderPath(sc) {
+  const table = h('details', { class: 'more' }, h('summary', {}, 'How the 100 points add up'),
+    h('table', { class: 'tags points' }, h('tbody', {}, sc.items.map((i) => h('tr', { class: i.done ? 'got' : '' },
+      h('th', { scope: 'row' }, i.area), h('td', {}, i.label), h('td', {}, `${i.done ? i.max : 0} / ${i.max}`))))));
+  if (!sc.steps.length) {
+    return rcard('r-path', 'How do I get to 100?', sc.score === 100 ? 'pass' : 'info',
+      sc.score === 100 ? 'You\'re there. Keep it there:' : 'Nothing Signet can suggest right now.',
+      sc.score === 100 ? h('ul', { class: 'keep' },
+        h('li', {}, 'When you add a new service that sends mail as you, add it to SPF and turn on its DKIM before its first send.'),
+        h('li', {}, 'Read your DMARC reports now and then; a new sender failing shows up there first.'),
+        h('li', {}, 'Rotate DKIM keys once a year or so.')) : null,
+      sc.unchecked.length ? h('p', { class: 'small' }, `Couldn't check: ${sc.unchecked.map((i) => i.label).join(', ')}.`) : null,
+      table);
+  }
+  const steps = h('ol', { class: 'path' }, sc.steps.map((st) => h('li', { class: `risk-${st.risk}` },
+    h('span', { class: 'gain', 'aria-label': `${st.gain} points` }, `+${st.gain}`),
+    h('div', {},
+      h('h4', {}, st.title),
+      h('p', { class: 'meta' }, h('span', {}, st.area), h('span', {}, EFFORT[st.effort] || st.effort), RISK[st.risk] ? h('span', { class: `rk ${st.risk}` }, RISK[st.risk]) : null),
+      h('p', {}, st.why),
+      st.riskNote ? h('p', { class: `note ${st.risk}` }, st.riskNote) : null,
+      ...(st.records || []).map(pathRecord),
+      st.steps?.length ? h('ul', { class: 'how' }, st.steps.map((x) => h('li', {}, x))) : null))));
+  return rcard('r-path', 'How do I get to 100?', null,
+    `${sc.steps.length} step${sc.steps.length === 1 ? '' : 's'} take${sc.steps.length === 1 ? 's' : ''} this domain from ${sc.score} to 100. Do them in this order: the last ones change what happens to real mail, so they come after everything that makes your real mail pass.`,
+    steps,
+    sc.unchecked.length ? h('p', { class: 'small' }, `Couldn't check, so not counted: ${sc.unchecked.map((i) => i.label).join(', ')}.`) : null,
+    h('p', { class: 'small' }, 'DNS changes can take up to a day to show everywhere. Check again here after each one.'),
+    table);
 }
 
 function loading(domain) {
@@ -188,7 +229,8 @@ async function run(domain, selectorText) {
       h('p', {}, CONFIG.workerUrl ? 'The backup helper didn\'t answer either.' : 'Try another network, or turn on the optional helper as a backup.')));
     return;
   }
-  out.replaceChildren(renderSummary(domain, spf, dkim, dmarc), renderSpf(spf), renderDkim(dkim, typed), renderDmarc(dmarc), renderExtras(mx, sts, tls, bimi, domain));
+  const sc = scoreReport({ domain, spf, dkim, dmarc, mx, sts, tls });
+  out.replaceChildren(renderSummary(domain, spf, dkim, dmarc, sc), renderPath(sc), renderSpf(spf), renderDkim(dkim, typed), renderDmarc(dmarc), renderExtras(mx, sts, tls, bimi, domain));
   out.focus({ preventScroll: true });
 }
 

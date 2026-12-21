@@ -524,3 +524,29 @@ html.still .packet{display:none!important}
 @media (prefers-reduced-motion:no-preference){.art .slot.over.lk1{animation-name:lkr}}
 @keyframes lkr{0%{fill:var(--clay)}1%,90%{fill:var(--accent)}100%{fill:var(--clay)}}
 @media (max-width:700px){.drawing .motion{position:static;display:block;margin:0 16px 14px auto}}
+
+/* path to 100 */
+.pill.up{border-color:var(--accent);color:var(--accent-ink);background:var(--accent-wash)}
+.path{list-style:none;margin:18px 0 6px;padding:0;counter-reset:step}
+.path>li{display:grid;grid-template-columns:72px minmax(0,1fr);gap:4px 20px;padding:22px 0;border-top:1px solid var(--rule)}
+.path>li:first-child{border-top:1px solid var(--ink)}
+.path .gain{font:700 30px/1 var(--sans);letter-spacing:-.03em;color:var(--ok);font-variant-numeric:tabular-nums}
+.path h4{margin:2px 0 6px;font-size:19px;line-height:1.3}
+.path .meta{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.path .meta span{font:600 11px/1 var(--mono);text-transform:uppercase;letter-spacing:.06em;padding:5px 7px;border-radius:5px;background:var(--clay);color:var(--ink2)}
+.path .meta .rk.watch{background:var(--amber-wash);color:var(--amber)}
+.path .meta .rk.blocks{background:var(--accent-wash);color:var(--accent-ink)}
+.path p{font-size:15.5px;margin:0 0 8px}
+.path .note{padding:10px 12px;border-left:3px solid var(--amber);background:var(--amber-wash);border-radius:0 8px 8px 0;font-size:14.5px}
+.path .note.blocks{border-left-color:var(--accent);background:var(--accent-wash)}
+.path .note.safe{border-left-color:var(--ok);background:var(--ok-wash)}
+.path .how{margin:8px 0 0;padding-left:20px;font-size:14.5px;color:var(--ink2)}
+.path .how li{margin:3px 0}
+.path .record{margin-top:10px}
+.path .record code{white-space:pre-wrap}
+.path li.risk-blocks .gain{color:var(--accent)}
+@media (max-width:560px){.path>li{grid-template-columns:minmax(0,1fr)}}
+.points tr td:nth-child(3){font-family:var(--mono);white-space:nowrap;text-align:right;color:var(--ink2)}
+.points tr.got td:nth-child(3){color:var(--ok)}
+.keep{margin:8px 0 12px;padding-left:20px}
+.scoretbl td.num{font-family:var(--mono)}
