@@ -47,7 +47,8 @@ node scripts/build.mjs _site   # what GitHub Pages serves: styles inlined
 The page follows the ry-ops project site playbook (the proxmox-mcp-server site is the
 current benchmark): ry-ops.dev palette and fonts, light and dark mode, three animated
 drawings with still frames and a Pause motion control, JSON-LD, llms.txt and a social card.
-`scripts/og.svg` is the source of `site/og.png` (`rsvg-convert -w 1200 -h 630 scripts/og.svg -o site/og.png`).
+`scripts/page.py` (with the drawings in `scripts/art.py`) writes `site/index.html` and
+`site/404.html`: edit those and run `python3 scripts/page.py site`. `scripts/og.svg` is the source of `site/og.png` (`rsvg-convert -w 1200 -h 630 scripts/og.svg -o site/og.png`).
 
 ## Layout
 
