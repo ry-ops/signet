@@ -99,6 +99,18 @@ export async function mtaSts(domain, fetchImpl = fetch) {
   return { url, ok: policy.errors.length === 0, status: 200, policy, warnings, text: body.text };
 }
 
+// Linear scan of the root <svg> tag's attribute names (no backtracking regex:
+// the logo is untrusted input).
+export function rootHasXY(svg) {
+  const start = svg.search(/<svg[\s>]/i);
+  if (start < 0) return false;
+  const end = svg.indexOf('>', start);
+  const tag = svg.slice(start + 4, end < 0 ? svg.length : end).replace(/"[^"]*"|'[^']*'/g, ' "" ');
+  const tokens = tag.replace(/=/g, ' = ').split(/\s+/);
+  for (let i = 0; i < tokens.length - 1; i++) if (/^[xy]$/i.test(tokens[i]) && tokens[i + 1] === '=') return true;
+  return false;
+}
+
 export function checkSvg(svg) {
   const checks = [];
   const add = (ok, text) => checks.push({ ok, text });
@@ -107,41 +119,7 @@ export function checkSvg(svg) {
   add(/version\s*=\s*["']1\.2["']/i.test(svg), 'Declares version="1.2".');
   add(/<title[\s>]/i.test(svg), 'Has a <title> element.');
   add(!/<script[\s>]/i.test(svg), 'Contains no scripts.');
-  const lowerSvg = svg.toLowerCase();
-  const svgStart = lowerSvg.indexOf('<svg');
-  let rootHasPosition = false;
-  if (svgStart >= 0) {
-    const afterSvg = lowerSvg[svgStart + 4];
-    if (afterSvg === undefined || afterSvg === '>' || afterSvg === ' ' || afterSvg === '\t' || afterSvg === '\r' || afterSvg === '\n' || afterSvg === '\f') {
-      const svgEnd = lowerSvg.indexOf('>', svgStart + 4);
-      if (svgEnd >= 0) {
-        const rootTag = svg.slice(svgStart + 4, svgEnd);
-        let i = 0;
-        while (i < rootTag.length) {
-          while (i < rootTag.length && (rootTag[i] === ' ' || rootTag[i] === '\t' || rootTag[i] === '\r' || rootTag[i] === '\n' || rootTag[i] === '\f')) i++;
-          if (i >= rootTag.length) break;
-          if (rootTag[i] === '/' || rootTag[i] === '>') { i++; continue; }
-          const nameStart = i;
-          while (i < rootTag.length && rootTag[i] !== '=' && rootTag[i] !== ' ' && rootTag[i] !== '\t' && rootTag[i] !== '\r' && rootTag[i] !== '\n' && rootTag[i] !== '\f' && rootTag[i] !== '/' && rootTag[i] !== '>') i++;
-          const name = rootTag.slice(nameStart, i).toLowerCase();
-          while (i < rootTag.length && (rootTag[i] === ' ' || rootTag[i] === '\t' || rootTag[i] === '\r' || rootTag[i] === '\n' || rootTag[i] === '\f')) i++;
-          if (rootTag[i] === '=') {
-            i++;
-            while (i < rootTag.length && (rootTag[i] === ' ' || rootTag[i] === '\t' || rootTag[i] === '\r' || rootTag[i] === '\n' || rootTag[i] === '\f')) i++;
-            if (rootTag[i] === '"' || rootTag[i] === "'") {
-              i = rootTag.indexOf(rootTag[i], i + 1);
-              if (i < 0) break;
-              i++;
-            } else {
-              while (i < rootTag.length && rootTag[i] !== ' ' && rootTag[i] !== '\t' && rootTag[i] !== '\r' && rootTag[i] !== '\n' && rootTag[i] !== '\f' && rootTag[i] !== '/' && rootTag[i] !== '>') i++;
-            }
-          }
-          if (name === 'x' || name === 'y') rootHasPosition = true;
-        }
-      }
-    }
-  }
-  add(!rootHasPosition, 'Root <svg> has no x= or y= attributes.');
+  add(!rootHasXY(svg), 'Root <svg> has no x= or y= attributes.');
   add(!/(xlink:)?href\s*=\s*["']https?:/i.test(svg), 'Links to no outside files.');
   const vb = (svg.match(/viewBox\s*=\s*["']([^"']+)["']/i) || [])[1];
   if (vb) { const [, , w, h] = vb.trim().split(/[\s,]+/).map(Number); add(w > 0 && Math.abs(w - h) < 0.01, 'Square viewBox.'); }
