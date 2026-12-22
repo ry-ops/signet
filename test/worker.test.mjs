@@ -14,6 +14,7 @@ test('SVG checks', () => {
   const good = '<svg version="1.2" baseProfile="tiny-ps" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"><title>X</title><rect/></svg>';
   assert.ok(checkSvg(good).every((c) => c.ok));
   assert.ok(checkSvg('<svg x="0" viewBox="0 0 10 20"><script/></svg>').some((c) => !c.ok));
+  assert.ok(checkSvg('<svg y=\'0\' viewBox="0 0 10 20"></svg>').some((c) => !c.ok));
 });
 
 test('worker refuses bad input and unknown paths', async () => {
