@@ -3,11 +3,11 @@ main = "src/index.js"
 compatibility_date = "2026-12-01"
 
 # Comma-separated list of sites allowed to call this Worker from a browser.
-# "*" lets any site use it, which is handy while you try it out. Set it to your
-# own site's origin once it is live, for example "https://<you>.github.io".
-# Signet's own copy (signet-api.ry-ops.dev) uses "https://ry-ops.github.io".
+# This is Signet's own site, so a redeploy of signet-api.ry-ops.dev keeps it locked
+# to it. Running your own copy? Put your site's origin here (the Deploy button asks),
+# for example "https://<you>.github.io". "*" lets any site use it.
 [vars]
-ALLOWED_ORIGINS = "*"
+ALLOWED_ORIGINS = "https://ry-ops.github.io"
 
 # The Worker stores nothing. Keep logs off.
 [observability]

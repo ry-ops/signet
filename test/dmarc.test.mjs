@@ -43,8 +43,10 @@ test('external report address needs permission record', async () => {
   assert.equal(no.external[0].authorised, false); assert.equal(no.grade, 'fail');
   const yes = await checkDmarc('x.com', zoneResolver({ ...base, 'x.com._report._dmarc.vendor.net|TXT': ['v=DMARC1'] }));
   assert.equal(yes.external[0].authorised, true); assert.equal(yes.grade, 'pass');
-  const wild = await checkDmarc('x.com', zoneResolver({ ...base, '*._report._dmarc.vendor.net|TXT': ['v=DMARC1;'] }));
-  assert.equal(wild.external[0].authorised, true);
+  // A provider's wildcard answers the exact name through DNS; Signet never asks for a literal "*".
+  const resolve = zoneResolver({ ...base, '*._report._dmarc.vendor.net|TXT': ['v=DMARC1;'] });
+  assert.equal((await checkDmarc('x.com', resolve)).external[0].authorised, false);
+  assert.ok(!resolve.calls.some((c) => c.startsWith('*')));
 });
 
 test('two records fail; weaker sp warns', async () => {
@@ -58,4 +60,21 @@ test('pickDmarc keeps only DMARC1 records', () => {
   assert.deepEqual(pickDmarc(['v=DMARC1; p=none', 'v=spf1 -all', ' V = DMARC1 ;p=reject', 'v=DMARC10; p=none', 'v=DMARC1']),
     ['v=DMARC1; p=none', ' V = DMARC1 ;p=reject', 'v=DMARC1']);
   assert.deepEqual(pickDmarc([]), []);
+});
+
+test('checkDmarc asks for report permission in the name of the domain that published the record', async () => {
+  const zone = { '_dmarc.x.com|TXT': ['v=DMARC1; p=reject; rua=mailto:r@vendor.net'], 'x.com._report._dmarc.vendor.net|TXT': ['v=DMARC1'] };
+  const sub = await checkDmarc('mail.x.com', zoneResolver(zone));
+  assert.equal(sub.inherited, true);
+  assert.equal(sub.external[0].record, 'x.com._report._dmarc.vendor.net');
+  assert.equal(sub.external[0].authorised, true);
+});
+
+test('checkDmarc checks at most 10 report domains', async () => {
+  const rua = Array.from({ length: 14 }, (_, i) => `mailto:r@v${i}.example`).join(',');
+  const resolve = zoneResolver({ '_dmarc.x.com|TXT': [`v=DMARC1; p=none; rua=${rua}`] });
+  const r = await checkDmarc('x.com', resolve);
+  assert.equal(r.external.length, 10);
+  assert.ok(r.findings.some((f) => /14 other domains/.test(f.text)));
+  assert.equal(resolve.calls.filter((c) => c.includes('._report._dmarc.')).length, 10);
 });

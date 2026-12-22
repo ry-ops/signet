@@ -45,3 +45,12 @@ test('broken MTA-STS, TLS-RPT and BIMI records fail', async () => {
   assert.equal((await checkBimiDns('nologo.com', z)).grade, 'warn');
   assert.equal((await checkBimiDns('none.com', z)).grade, 'info');
 });
+
+test('checkMx: a null MX must be alone and at preference 0; checkTlsRpt: one record only', async () => {
+  const mixed = await checkMx('m.com', zoneResolver({ 'm.com|MX': ['0 .', '10 mx.m.com.'] }));
+  assert.equal(mixed.grade, 'fail'); assert.equal(mixed.nullMx, false);
+  const pref = await checkMx('p.com', zoneResolver({ 'p.com|MX': ['10 .'] }));
+  assert.equal(pref.nullMx, true); assert.equal(pref.grade, 'warn');
+  const two = await checkTlsRpt('t.com', zoneResolver({ '_smtp._tls.t.com|TXT': ['v=TLSRPTv1; rua=mailto:a@t.com', 'v=TLSRPTv1; rua=mailto:b@t.com'] }));
+  assert.equal(two.grade, 'fail');
+});

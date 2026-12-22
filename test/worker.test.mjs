@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { parseMtaStsPolicy, checkSvg, isValidDomain, dohTxt, mtaSts, bimi, rootHasXY } from '../worker/src/index.js';
+import worker, { parseMtaStsPolicy, checkSvg, isValidDomain, dohTxt, mtaSts, bimi, rootHasXY, isFetchableLogoUrl, unescapeTxt } from '../worker/src/index.js';
 
 const res = (status, body, headers = {}) => new Response(body, { status, headers });
 
@@ -42,7 +42,7 @@ test('worker BIMI: looks up the record itself, checks the SVG', async () => {
   const svg = '<svg version="1.2" baseProfile="tiny-ps" viewBox="0 0 64 64"><title>Logo</title></svg>';
   const f = async (url) => url.startsWith('https://cloudflare-dns.com')
     ? res(200, JSON.stringify({ Status: 0, Answer: [{ type: 16, data: '"v=BIMI1; l=https://x.com/l.svg;"' }] }))
-    : res(200, svg);
+    : res(200, svg, { 'content-type': 'image/svg+xml' });
   const r = await (await worker.fetch(new Request('https://w.test/bimi?domain=x.com'), {}, {}, f)).json();
   assert.equal(r.logo, 'https://x.com/l.svg'); assert.equal(r.ok, true);
 });
@@ -86,4 +86,46 @@ test('rootHasXY finds x= or y= on the root <svg> only, quickly on hostile input'
   assert.equal(rootHasXY(hostile), false);
   assert.ok(checkSvg(hostile + '>').length > 0);
   assert.ok(Date.now() - t0 < 200, 'scan should be linear');
+});
+
+test('isFetchableLogoUrl allows https on a domain name only', () => {
+  assert.ok(isFetchableLogoUrl('https://x.com/logo.svg'));
+  for (const u of ['http://x.com/l.svg', 'https://127.0.0.1/l.svg', 'https://2130706433/l.svg', 'https://0x7f.1/l.svg', 'https://[::1]/l.svg',
+    'https://x.com:8443/l.svg', 'https://u:p@x.com/l.svg', 'https://localhost/l.svg', 'https://box.internal/l.svg', 'not a url']) assert.ok(!isFetchableLogoUrl(u), u);
+});
+
+test('unescapeTxt decodes \\DDD bytes like the site does', () => {
+  assert.equal(unescapeTxt('say \\"hi\\"\\059 ok'), 'say "hi"; ok');
+});
+
+test('bimi follows redirects only to fetchable URLs, and returns only SVG content', async () => {
+  const dns = (logo) => [`https://cloudflare-dns.com/dns-query?name=default._bimi.x.com`, () => res(200, JSON.stringify({ Answer: [{ type: 16, data: `"v=BIMI1; l=${logo}"` }] }))];
+  const svg = '<svg version="1.2" baseProfile="tiny-ps" viewBox="0 0 10 10"><title>X</title></svg>';
+  const run = (routes) => {
+    const seen = [];
+    const f = async (url, init) => { seen.push([url, init?.redirect]); for (const [p, h] of routes) if (url.startsWith(p)) return h(); throw new Error('no route ' + url); };
+    return bimi('x.com', 'default', f).then((r) => ({ r, seen }));
+  };
+  const hop = await run([dns('https://x.com/l.svg'), ['https://x.com/l.svg', () => res(302, '', { location: 'https://cdn.x.com/l.svg' })], ['https://cdn.x.com/l.svg', () => res(200, svg, { 'content-type': 'image/svg+xml' })]]);
+  assert.equal(hop.r.ok, true);
+  assert.ok(hop.seen.filter(([u]) => !u.includes('dns-query')).every(([, r]) => r === 'manual'));
+  const toIp = await run([dns('https://x.com/l.svg'), ['https://x.com/l.svg', () => res(301, '', { location: 'https://169.254.169.254/latest' })]]);
+  assert.equal(toIp.r.ok, false); assert.match(toIp.r.error, /redirects/); assert.equal(toIp.seen.length, 2);
+  const html = await run([dns('https://x.com/l.svg'), ['https://x.com/l.svg', () => res(200, '<html></html>', { 'content-type': 'text/html' })]]);
+  assert.match(html.r.error, /isn't an SVG/);
+  const plain = await run([dns('https://x.com/l.svg'), ['https://x.com/l.svg', () => res(200, svg, { 'content-type': 'text/plain' })]]);
+  assert.equal(plain.r.ok, false); assert.ok(plain.r.checks.some((c) => !c.ok && /text\/plain/.test(c.text)));
+  const fake = await run([dns('https://x.com/l.svg'), ['https://x.com/l.svg', () => res(200, 'hello', { 'content-type': 'image/svg+xml' })]]);
+  assert.match(fake.r.error, /isn't an SVG/); assert.equal(fake.r.svg, undefined);
+  const ip = await run([dns('https://10.0.0.1/l.svg')]);
+  assert.equal(ip.r.ok, false); assert.equal(ip.seen.length, 1);
+});
+
+test('worker responses carry nosniff, and input is trimmed before use', async () => {
+  const seen = [];
+  const f = async (url) => { seen.push(url); return res(200, JSON.stringify({ Status: 0 })); };
+  const r = await worker.fetch(new Request('https://w.test/dns?name=%20X.com.%20&type=txt'), {}, {}, f);
+  assert.equal(r.status, 200);
+  assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+  assert.deepEqual(seen, ['https://cloudflare-dns.com/dns-query?name=x.com&type=TXT']);
 });

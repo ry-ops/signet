@@ -9,13 +9,16 @@ export async function checkMx(domain, resolve) {
     const [pref, host] = a.data.trim().split(/\s+/);
     return { pref: Number(pref), host: (host || '').replace(/\.$/, '') };
   }).sort((a, b) => a.pref - b.pref);
-  const nullMx = hosts.length === 1 && (hosts[0].host === '' || hosts[0].host === '.');
-  if (r.status === 'ERROR') findings.push({ level: 'warn', text: 'The MX lookup failed.' });
+  const isNull = (h) => h.host === '' || h.host === '.';
+  const nullMx = hosts.length === 1 && isNull(hosts[0]);
+  if (r.status === 'ERROR' || r.status === 'SERVFAIL') findings.push({ level: 'warn', text: 'The MX lookup failed.' });
+  else if (hosts.length > 1 && hosts.some(isNull)) findings.push({ level: 'fail', text: 'A null MX ("0 .") is listed next to real mail servers. RFC 7505 says it must be the only MX record; remove one or the other.' });
   else if (r.status === 'NXDOMAIN') findings.push({ level: 'fail', text: 'This domain doesn\'t exist in DNS.' });
+  else if (nullMx && hosts[0].pref !== 0) findings.push({ level: 'warn', text: `A null MX should have preference 0 (it has ${hosts[0].pref}). Publish it as "0 .".` });
   else if (nullMx) findings.push({ level: 'pass', text: 'Null MX (RFC 7505): this domain says it never receives mail. Pair it with SPF -all and DMARC p=reject.' });
   else if (!hosts.length) findings.push({ level: 'warn', text: 'No MX records, so this domain can\'t receive mail (senders may fall back to its A record).' });
   else findings.push({ level: 'pass', text: `${hosts.length} mail server${hosts.length === 1 ? '' : 's'} listed.` });
-  return { hosts, nullMx, findings, grade: r.status === 'ERROR' ? 'unknown' : grade(findings), dnssec: r.ad };
+  return { hosts, nullMx, findings, grade: r.status === 'ERROR' || r.status === 'SERVFAIL' ? 'unknown' : grade(findings), dnssec: r.ad };
 }
 
 export async function checkMtaStsDns(domain, resolve) {
@@ -38,6 +41,7 @@ export async function checkTlsRpt(domain, resolve) {
   const recs = r.answers.map((a) => a.data).filter((d) => /^v=TLSRPTv1/i.test(d.trim()));
   const findings = [];
   if (!recs.length) findings.push({ level: 'info', text: 'No TLS-RPT record. TLS-RPT sends you reports when other servers can\'t deliver to you securely.' });
+  else if (recs.length > 1) findings.push({ level: 'fail', text: `${recs.length} TLS-RPT records found. RFC 8460 says senders ignore them all when there is more than one.`, fix: 'Merge them into one record.' });
   else {
     const rua = (recs[0].match(/rua=([^;]+)/i) || [])[1];
     if (!rua) findings.push({ level: 'fail', text: 'The TLS-RPT record has no rua= address.' });

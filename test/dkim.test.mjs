@@ -51,3 +51,9 @@ test('parseDkim reads tags, lowercases names and skips broken parts', () => {
   assert.deepEqual(parseDkim('p='), { p: '' });
   assert.deepEqual(parseDkim(''), {});
 });
+
+test('assessKey reports a key that only looks like base64 instead of throwing', async () => {
+  for (const p of ['A', 'AAAAA', 'QUJD=X']) assert.equal(assessKey(`v=DKIM1; p=${p}`).grade, 'fail', p);
+  const r = await checkDkim('x.com', zoneResolver({ 'default._domainkey.x.com|TXT': ['v=DKIM1; k=rsa; p=A'] }));
+  assert.equal(r.found[0].grade, 'fail');
+});

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { scoreReport, setDmarcTag, rewriteSpf, detectProvider, lookupCosts, extrasGuide, bimiBlockers } from '../site/js/score.js';
+import { scoreReport, setDmarcTag, rewriteSpf, detectProvider, lookupCosts, extrasGuide, bimiBlockers, spfAllTerm, repairDmarc } from '../site/js/score.js';
 import { checkSpf } from '../site/js/spf.js';
 import { checkDmarc } from '../site/js/dmarc.js';
 import { checkDkim } from '../site/js/dkim.js';
@@ -129,4 +129,55 @@ test('delivery extras: missing MX and BIMI blockers', async () => {
   assert.deepEqual(bimiBlockers({ record: 'v=DMARC1; p=none', policy: 'none', tags: { p: 'none' } }), ['DMARC must be at p=quarantine or p=reject (it is p=none).']);
   assert.equal(bimiBlockers({ record: 'x', policy: 'quarantine', tags: { p: 'quarantine', pct: '50', sp: 'none' } }).length, 2);
   assert.deepEqual(bimiBlockers({}), ['Publish a DMARC record first.']);
+});
+
+test('rewriteSpf leaves a redirect in charge, and spfAllTerm matches whole terms only', () => {
+  assert.equal(rewriteSpf('v=spf1 redirect=_spf.ex.com', { all: '-all' }), 'v=spf1 redirect=_spf.ex.com');
+  assert.equal(rewriteSpf('v=spf1 ptr redirect=_spf.ex.com'), 'v=spf1 redirect=_spf.ex.com');
+  assert.equal(rewriteSpf('v=spf1 a redirect=_spf.ex.com ?all'), 'v=spf1 a redirect=_spf.ex.com ~all');
+  assert.equal(spfAllTerm('v=spf1 ptr include:spf.firewall.net -all'), '-all');
+  assert.equal(spfAllTerm('v=spf1 include:spf.firewall.net'), null);
+  assert.equal(spfAllTerm('v=spf1 a ~ALL'), '~ALL');
+});
+
+test('repairDmarc keeps what works and drops what receivers can\'t read', () => {
+  assert.equal(repairDmarc('v=DMARC1; p=maybe; rua=mailto:d@x.com, http://bad; pct=150; adkim=s'), 'v=DMARC1; p=none; rua=mailto:d@x.com; adkim=s');
+  assert.equal(repairDmarc('v=DMARC1; rua=mailto:d@x.com; p=reject; junk'), 'v=DMARC1; p=reject; rua=mailto:d@x.com');
+  assert.equal(repairDmarc('v=DMARC1; p=quarantine; p=none; ruf=nope'), 'v=DMARC1; p=quarantine');
+});
+
+const scoreFor = async (domain, zone) => {
+  const resolve = zoneResolver(zone);
+  const [spf, dmarc] = await Promise.all([checkSpf(domain, resolve), checkDmarc(domain, resolve)]);
+  return scoreReport({ domain, spf, dkim: { found: [] }, dmarc });
+};
+
+test('scoreReport: an inherited policy is tightened with sp=, never by changing the parent\'s p=', async () => {
+  const sc = await scoreFor('mail.x.com', { 'mail.x.com|TXT': ['v=spf1 -all'], '_dmarc.x.com|TXT': ['v=DMARC1; p=reject; sp=none; rua=mailto:d@x.com'] });
+  const q = sc.steps.find((s) => s.id === 'dmarc-quarantine');
+  assert.equal(q.records[0].host, '_dmarc.x.com');
+  assert.match(q.records[0].value, /p=reject/);
+  assert.match(q.records[0].value, /sp=quarantine/);
+  assert.match(sc.steps.find((s) => s.id === 'dmarc-reject').records[0].value, /p=reject.*sp=reject/);
+});
+
+test('scoreReport: a broken DMARC record is repaired, keeping its rua', async () => {
+  const sc = await scoreFor('x.com', { 'x.com|TXT': ['v=spf1 -all'], '_dmarc.x.com|TXT': ['v=DMARC1; p=sometimes; rua=mailto:owner@x.com'] });
+  const fix = sc.steps.find((s) => s.id === 'dmarc-record');
+  assert.equal(fix.records[0].value, 'v=DMARC1; p=none; rua=mailto:owner@x.com');
+  assert.ok(sc.steps.filter((s) => s.records.length).every((s) => !/dmarc-reports@/.test(s.records[0].value) || s.area !== 'DMARC'));
+});
+
+test('scoreReport: an SPF record that fails with permerror earns no record points', async () => {
+  const sc = await scoreFor('x.com', { 'x.com|TXT': ['v=spf1 include:gone.example -all'], '_dmarc.x.com|TXT': ['v=DMARC1; p=none'] });
+  const rec = sc.items.find((i) => i.id === 'spf-record');
+  assert.equal(rec.earned, 0);
+  assert.deepEqual(rec.records, []);
+  assert.ok(rec.steps.some((s) => /gone\.example/.test(s)));
+});
+
+test('scoreReport: a failed report-permission lookup is "couldn\'t check", not a reason to replace rua', async () => {
+  const sc = await scoreFor('x.com', { 'x.com|TXT': ['v=spf1 -all'], '_dmarc.x.com|TXT': ['v=DMARC1; p=reject; rua=mailto:r@vendor.net'], 'x.com._report._dmarc.vendor.net|TXT': 'ERROR' });
+  assert.ok(!sc.steps.some((s) => s.id === 'dmarc-rua'));
+  assert.ok(sc.unchecked.some((i) => i.id === 'dmarc-rua'));
 });

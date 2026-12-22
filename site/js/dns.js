@@ -81,7 +81,12 @@ export function makeResolver({ fetchImpl = globalThis.fetch, workerUrl = '', tim
           const j = await once(src, name, type);
           const code = j.Status;
           const status = code === 0 ? 'NOERROR' : code === 3 ? 'NXDOMAIN' : code === 2 ? 'SERVFAIL' : `RCODE${code}`;
-          if (status === 'SERVFAIL' && src !== sources[sources.length - 1]) { errors.push(`${src.name}: SERVFAIL`); continue; }
+          // Anything but NOERROR or NXDOMAIN (SERVFAIL, REFUSED, ...) means this resolver couldn't answer.
+          if (code !== 0 && code !== 3) {
+            errors.push(`${src.name}: ${status}`);
+            if (src !== sources[sources.length - 1]) continue;
+            return { status: status === 'SERVFAIL' ? 'SERVFAIL' : 'ERROR', answers: [], cnames: [], ad: false, via: src.name, error: errors.join('; ') };
+          }
           const want = TYPES[type];
           const answers = (j.Answer || [])
             .filter((a) => a.type === want)

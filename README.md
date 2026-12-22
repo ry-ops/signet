@@ -183,7 +183,7 @@ A page on `github.io` can't read files from other sites unless they send CORS he
 | `GET /dns?name=…&type=…` | DNS JSON fallback for browsers that block both public resolvers |
 | `GET /health` | Lists the endpoints |
 
-Signet's own copy runs at **https://signet-api.ry-ops.dev** and only answers browsers on the github.io site. It stores nothing (no KV, D1 or R2, logs off), only fetches URLs it builds itself from a validated domain name (so it can't be used as an open proxy), and limits browser callers with `ALLOWED_ORIGINS`. Everything else on the page works without it.
+Signet's own copy runs at **https://signet-api.ry-ops.dev** and only answers browsers on the github.io site. It stores nothing (no KV, D1 or R2, logs off) and limits browser callers with `ALLOWED_ORIGINS`. It isn't an open proxy: the MTA-STS URL is built from a validated domain name, and the one URL it reads from DNS, the BIMI logo, is fetched only over https on a domain name (no IP addresses, ports or logins), with every redirect checked the same way, an 8-second deadline that covers the whole download, a 32 KB cap, and nothing returned unless it is an SVG. Everything else on the page works without it.
 
 **Run your own** — for a fork, or just to have one — in one click:
 
@@ -216,16 +216,17 @@ The full reasoning is in [ADR-001](docs/adr/ADR-001-browser-first.md). In short:
 - When a domain publishes MTA-STS or BIMI, the page asks the [helper Worker](#the-helper-worker) to fetch the policy file or logo, sending it **only the domain name**. The helper is also the last DNS fallback if both public resolvers fail. It has no storage and its logs are off.
 - **Nothing about your lookups is stored**: no cookies, no analytics, no accounts. Your browser's local storage keeps only your theme and motion settings and a cached GitHub star count.
 - The only other request the page makes is GitHub's public API, for the star count.
+- The page carries a **Content Security Policy** that allows exactly those connections (the two resolvers, the helper and GitHub's API), its own scripts plus one hashed inline script, and nothing else. Everything read from DNS goes into the page as text, never as HTML, and a BIMI logo is shown only as an image.
 
 ## Tests
 
-![Animation: npm test runs eight test files; each test lights a square as it passes, until every test has passed](docs/anim/tests.svg)
+![Animation: npm test runs nine test files; each test lights a square as it passes, until every test has passed](docs/anim/tests.svg)
 
 ```sh
 npm test        # node --test, no dependencies to install
 ```
 
-**70 tests in 9 files** cover every exported function — all 38 of them — and keep the README animations in step with the code. The checks run against a fake DNS zone ([`test/zone.mjs`](test/zone.mjs)), so tests are fast, offline and exact about edge cases: lookup counting, void lookups, include loops, RSA key sizes, revoked and testing keys, DMARC inheritance and report permissions, null MX, the score and the order of steps, and the Worker's redirect and size limits.
+**87 tests in 9 files** cover every exported function — all 42 of them — and keep the README animations in step with the code. The checks run against a fake DNS zone ([`test/zone.mjs`](test/zone.mjs)), so tests are fast, offline and exact about edge cases: lookup counting, void lookups, include loops, RSA key sizes, revoked and testing keys, DMARC inheritance and report permissions, null MX, the score and the order of steps, and the Worker's redirect and size limits.
 
 The page shows the number of tests per function, worked out by [`scripts/testcounts.mjs`](scripts/testcounts.mjs) (run it on its own for the full list). Two guard tests keep that honest: `npm test` **fails if the page's counts are out of date**, and **fails if any exported function has no test**.
 

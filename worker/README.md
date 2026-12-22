@@ -12,7 +12,7 @@ The button copies this folder into a new repository on your GitHub or GitLab acc
 
 | Variable | What to put |
 | --- | --- |
-| `ALLOWED_ORIGINS` | The site(s) allowed to call it from a browser, comma-separated, e.g. `https://you.github.io`. `*` allows any site. |
+| `ALLOWED_ORIGINS` | The site(s) allowed to call it from a browser, comma-separated, e.g. `https://you.github.io`. The default is Signet's own site, so change it to yours. `*` allows any site. |
 
 Then put your Worker's URL in `site/js/config.js` as `workerUrl` on your copy of the site.
 

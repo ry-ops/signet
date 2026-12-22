@@ -62,3 +62,15 @@ test('countingResolver records each query and passes the answer through', async 
   await r('b.com', 'MX');
   assert.deepEqual(r.calls, ['a.com|TXT', 'b.com|MX']);
 });
+
+test('resolver treats REFUSED and other error codes as a failed lookup, not "no record"', async () => {
+  const f = fakeFetch([
+    ['https://cloudflare-dns.com', () => ok({ Status: 5 })],
+    ['https://dns.google', () => ok({ Status: 0, Answer: [{ name: 'x.com.', type: 16, data: '"v=spf1 -all"' }] })],
+  ]);
+  const r = await makeResolver({ fetchImpl: f })('x.com', 'TXT');
+  assert.equal(r.via, 'Google'); assert.equal(r.answers.length, 1);
+  const all5 = fakeFetch([['https://', () => ok({ Status: 5 })]]);
+  const bad = await makeResolver({ fetchImpl: all5 })('x.com', 'TXT');
+  assert.equal(bad.status, 'ERROR'); assert.match(bad.error, /RCODE5/);
+});

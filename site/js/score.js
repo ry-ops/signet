@@ -30,13 +30,55 @@ export function setDmarcTag(record, tag, value) {
   return parts.join('; ');
 }
 
-/** Rewrite an SPF record: drop ptr, replace the all term (or add one) with `all`. */
+const ALL_TERM = /^[+\-~?]?all$/i;
+
+/** The record's all term (`-all`, `~all` ...), or null. Matches whole terms only. */
+export function spfAllTerm(record) {
+  return String(record || '').trim().split(/\s+/).find((t) => ALL_TERM.test(t)) || null;
+}
+
+/**
+ * Rewrite an SPF record: drop ptr, replace the all term (or add one) with `all`.
+ * A record that ends in redirect= and has no all is left to its redirect: adding an all
+ * would make receivers ignore the redirect (RFC 7208 §6.1), so its ending is set there.
+ */
 export function rewriteSpf(record, { all = '~all', dropPtr = true } = {}) {
-  const terms = record.trim().split(/\s+/).slice(1)
-    .filter((t) => !/^[+\-~?]?all$/i.test(t))
-    .filter((t) => !(dropPtr && /^[+\-~?]?ptr(:|$)/i.test(t)));
+  const words = record.trim().split(/\s+/).slice(1);
+  const hadAll = words.some((t) => ALL_TERM.test(t));
+  const terms = words.filter((t) => !ALL_TERM.test(t)).filter((t) => !(dropPtr && /^[+\-~?]?ptr(:|$)/i.test(t)));
   const redirect = terms.some((t) => /^redirect=/i.test(t));
-  return ['v=spf1', ...terms, ...(redirect && !all ? [] : [all])].filter(Boolean).join(' ');
+  return ['v=spf1', ...terms, ...(redirect && !hadAll ? [] : [all])].filter(Boolean).join(' ');
+}
+
+/**
+ * A broken DMARC record, repaired without losing what the owner set: tags that can't be read
+ * are dropped, an unreadable policy becomes p=none, and working report addresses are kept.
+ */
+export function repairDmarc(record) {
+  const POL = /^(none|quarantine|reject)$/i;
+  const valid = {
+    p: (v) => POL.test(v), sp: (v) => POL.test(v), np: (v) => POL.test(v),
+    pct: (v) => /^\d{1,3}$/.test(v) && +v <= 100, adkim: (v) => /^[rs]$/i.test(v), aspf: (v) => /^[rs]$/i.test(v),
+    fo: (v) => v.split(':').every((x) => /^[01ds]$/i.test(x.trim())), ri: (v) => /^\d+$/.test(v),
+  };
+  const out = ['v=DMARC1'];
+  const seen = new Set(['v']);
+  for (const part of String(record || '').split(';').map((p) => p.trim()).filter(Boolean)) {
+    const eq = part.indexOf('=');
+    if (eq < 1) continue;
+    const k = part.slice(0, eq).trim().toLowerCase();
+    let v = part.slice(eq + 1).trim();
+    if (seen.has(k)) continue;
+    if (k === 'rua' || k === 'ruf') {
+      v = v.split(',').map((u) => u.trim()).filter((u) => /^mailto:[^!@\s]+@[^!@\s]+(?:!\d+[kmgt]?)?$/i.test(u)).join(',');
+      if (!v) continue;
+    } else if (valid[k] && !valid[k](v)) continue;
+    seen.add(k);
+    out.push(`${k}=${v}`);
+  }
+  if (!seen.has('p')) out.splice(1, 0, 'p=none');
+  else { const i = out.findIndex((p) => p.startsWith('p=')); if (i !== 1) out.splice(1, 0, out.splice(i, 1)[0]); }
+  return out.join('; ');
 }
 
 /** DNS lookups each top-level term of an SPF record costs, biggest first. */
@@ -80,17 +122,21 @@ export function scoreReport({ domain, spf, dkim, dmarc, mx = { hosts: [] }, sts 
   // ---- SPF: 25 ------------------------------------------------------------------------------
   {
     const has = !!spfRec && spf.root.status === 'ok';
+    // A record that exists but makes receivers return permerror (a broken include, a loop,
+    // a syntax error) doesn't protect anything, so it doesn't earn the record's points.
+    const works = has && !spfBroken;
     const suggestion = noMail ? 'v=spf1 -all'
       : provider ? `v=spf1 include:${provider.include} ~all`
       : 'v=spf1 mx ~all';
-    add({ id: 'spf-record', area: 'SPF', order: 10, max: 10, earned: has ? 10 : 0, unknown: spfUnknown,
+    add({ id: 'spf-record', area: 'SPF', order: 10, max: 10, earned: works ? 10 : 0, unknown: spfUnknown,
       title: spfRec ? 'Fix the SPF record so receivers can read it' : 'Publish an SPF record',
       why: spfRec ? (spf.root.status === 'error' ? 'There is more than one SPF record, or it can\'t be read. Receivers treat that as a permanent error.' : 'The SPF record has problems receivers can\'t get past.')
         : noMail ? 'This domain says it never receives mail. One line tells receivers it never sends any either.'
         : 'Without SPF, any server can claim to send mail for you.',
-      records: spf?.root?.status === 'error' ? [] : [rec(domain, 'TXT', suggestion,
+      records: spfRec ? [] : [rec(domain, 'TXT', suggestion,
         noMail ? null : provider ? `I picked ${provider.name} from your MX records. Add an include for every other service that sends mail as you (newsletters, billing, helpdesk).` : 'mx lets your own mail servers send. Add an include for every service that sends mail as you.')],
-      steps: spf?.root?.status === 'error' ? ['Merge every v=spf1 record at this name into one record, then delete the others.'] : [] });
+      steps: spf?.root?.status === 'error' ? ['Merge every v=spf1 record at this name into one record, then delete the others.']
+        : spfRec ? [...(spf?.errors || []).slice(0, 5), 'Fix each of these, then check again.'] : [] });
 
     const over = (spf?.lookups || 0) > 10 || (spf?.voids || 0) > 2;
     const costs = lookupCosts(spf?.root);
@@ -116,7 +162,7 @@ export function scoreReport({ domain, spf, dkim, dmarc, mx = { hosts: [] }, sts 
 
     const ptr = (spf?.warnings || []).some((w) => /ptr/.test(w));
     const longRec = (spf?.warnings || []).some((w) => /characters long/.test(w));
-    add({ id: 'spf-clean', area: 'SPF', order: 13, chain: 'spf', apply: ptr ? (r) => rewriteSpf(r, { all: (r.match(/[+\-~?]?all\b/) || [goodAll ? `${all}all` : wantAll])[0] }) : null, max: 5, earned: has && !ptr && !longRec && !spfBroken && (spf?.voids || 0) === 0 ? 5 : 0, unknown: spfUnknown, coveredBy: has ? null : 'spf-record',
+    add({ id: 'spf-clean', area: 'SPF', order: 13, chain: 'spf', apply: ptr ? (r) => rewriteSpf(r, { all: spfAllTerm(r) || (goodAll ? `${all}all` : wantAll) }) : null, max: 5, earned: has && !ptr && !longRec && (spf?.voids || 0) === 0 ? 5 : 0, unknown: spfUnknown, coveredBy: has ? null : 'spf-record',
       title: 'Tidy the SPF record',
       why: [ptr && 'It uses ptr, which RFC 7208 says not to use.', (spf?.voids || 0) > 0 && `${spf.voids} of its lookups find nothing.`, longRec && 'It is long enough to cause DNS trouble.'].filter(Boolean).join(' ') || 'Remove anything that doesn\'t list a sender.',
       records: spfRec && ptr ? [rec(domain, 'TXT', rewriteSpf(spfRec, { all: goodAll ? `${all}all` : wantAll }))] : [],
@@ -152,19 +198,25 @@ export function scoreReport({ domain, spf, dkim, dmarc, mx = { hosts: [] }, sts 
   {
     const has = !!dmarc?.record && !(dmarc?.errors || []).length && !(dmarc.findings || []).some((f) => /DMARC records found/.test(f.text));
     const at = dmarc?.inherited ? dmarc.queried : `_dmarc.${domain}`;
-    const base = dmarc?.record || `v=DMARC1; p=none; rua=mailto:dmarc-reports@${domain}`;
+    const starter = `v=DMARC1; p=none; rua=mailto:dmarc-reports@${domain}`;
+    const broken = !!dmarc?.record && (dmarc.errors || []).length > 0;
+    const base = !dmarc?.record ? starter : broken ? repairDmarc(dmarc.record) : dmarc.record;
+    // An inherited record is the parent's: its p= protects the parent, so subdomain steps change sp=.
+    const polTag = dmarc?.inherited ? 'sp' : 'p';
     const unknown = dmarc?.grade === 'unknown';
     const inheritNote = dmarc?.inherited ? `This domain uses ${orgDomain(domain)}'s record, so change it there.` : null;
 
     add({ id: 'dmarc-record', area: 'DMARC', order: 30, max: 10, earned: has ? 10 : 0, unknown,
       title: dmarc?.record ? 'Fix the DMARC record' : 'Publish a DMARC record',
       why: dmarc?.record ? 'Receivers ignore a DMARC record they can\'t read, or more than one.' : 'DMARC tells receivers what to do with mail that fails SPF and DKIM, and sends you reports on who sends as you.',
-      records: [rec(`_dmarc.${domain}`, 'TXT', dmarc?.record && !(dmarc.errors || []).length ? dmarc.record : `v=DMARC1; p=none; rua=mailto:dmarc-reports@${domain}`,
-        dmarc?.record ? 'Keep exactly one v=DMARC1 record at this name.' : 'Start at p=none: nothing changes for your mail yet, and the reports start arriving. Make sure the rua address is a mailbox someone reads, or use a DMARC report service.')] });
+      records: [rec(dmarc?.record ? at : `_dmarc.${domain}`, 'TXT', base,
+        broken ? 'The same record with the parts receivers can\'t read taken out. Keep exactly one v=DMARC1 record at this name.' : dmarc?.record ? 'Keep exactly one v=DMARC1 record at this name.' : 'Start at p=none: nothing changes for your mail yet, and the reports start arriving. Make sure the rua address is a mailbox someone reads, or use a DMARC report service.')] });
 
     const ruaOk = (dmarc?.rua || []).length > 0 && (dmarc?.external || []).every((e) => e.authorised);
     const ext = (dmarc?.external || []).filter((e) => !e.authorised && !e.failed);
-    add({ id: 'dmarc-rua', area: 'DMARC', order: 31, chain: ext.length ? null : 'dmarc', apply: (r) => setDmarcTag(r, 'rua', `mailto:dmarc-reports@${orgDomain(domain)}`), max: 5, earned: has && ruaOk ? 5 : 0, unknown, coveredBy: has ? null : 'dmarc-record',
+    // A permission lookup that failed is "couldn't check", never a reason to replace a working rua.
+    const ruaUnknown = !ruaOk && !ext.length && (dmarc?.external || []).some((e) => e.failed);
+    add({ id: 'dmarc-rua', area: 'DMARC', order: 31, chain: ext.length ? null : 'dmarc', apply: (r) => setDmarcTag(r, 'rua', `mailto:dmarc-reports@${orgDomain(domain)}`), max: 5, earned: has && ruaOk ? 5 : 0, unknown: unknown || ruaUnknown, coveredBy: has ? null : 'dmarc-record',
       title: ext.length ? 'Let your report provider receive reports' : 'Ask for DMARC reports',
       why: ext.length ? `Reports go to ${ext.map((e) => e.domain).join(', ')}, which hasn't published permission, so receivers won't send them.` : 'Reports show every server sending mail as you. You need them before tightening the policy.',
       records: ext.length ? ext.map((e) => rec(e.record, 'TXT', 'v=DMARC1', `The owner of ${e.domain} publishes this, not you. Report services usually do it when you sign up.`))
@@ -173,7 +225,7 @@ export function scoreReport({ domain, spf, dkim, dmarc, mx = { hosts: [] }, sts 
     const t = dmarc?.tags || {};
     const rank = { none: 0, quarantine: 1, reject: 2 };
     const pctOk = t.pct === undefined || +t.pct === 100;
-    const spOk = dmarc?.inherited || !t.sp || (rank[(t.sp || '').toLowerCase()] ?? -1) >= (rank[(t.p || '').toLowerCase()] ?? 0);
+    const spOk = !!dmarc?.inherited || !t.sp || (rank[(t.sp || '').toLowerCase()] ?? -1) >= (rank[(t.p || '').toLowerCase()] ?? 0);
     add({ id: 'dmarc-pct', area: 'DMARC', order: 32, chain: 'dmarc', apply: (r) => setDmarcTag(r, 'pct', null), max: 5, earned: has && pctOk ? 5 : 0, unknown, coveredBy: has ? null : 'dmarc-record',
       title: 'Apply the policy to all failing mail (pct=100)',
       why: `pct=${t.pct} only applies the policy to that share of failing mail.`,
@@ -187,18 +239,18 @@ export function scoreReport({ domain, spf, dkim, dmarc, mx = { hosts: [] }, sts 
 
     const p = (dmarc?.policy || '').toLowerCase();
     const enforce = noMail ? 'reject' : null;
-    add({ id: 'dmarc-quarantine', area: 'DMARC', order: 90, chain: 'dmarc', apply: (r) => setDmarcTag(r, 'p', enforce || 'quarantine'), max: 10, earned: has && (p === 'quarantine' || p === 'reject') ? 10 : 0, unknown,
-      title: noMail ? 'Move DMARC to p=reject' : 'Move DMARC to p=quarantine',
+    add({ id: 'dmarc-quarantine', area: 'DMARC', order: 90, chain: 'dmarc', apply: (r) => setDmarcTag(r, polTag, enforce || 'quarantine'), max: 10, earned: has && (p === 'quarantine' || p === 'reject') ? 10 : 0, unknown,
+      title: `Move DMARC to ${polTag}=${noMail ? 'reject' : 'quarantine'}`,
       why: 'Until the policy says quarantine or reject, forged mail that fails every check is still delivered.',
       effort: 'careful', risk: noMail ? 'safe' : 'blocks',
       riskNote: noMail ? null : 'Do this last. Real mail from any sender that fails both SPF and DKIM will go to spam. Read a couple of weeks of reports first, and fix every sender you recognise.',
-      records: [rec(at, 'TXT', setDmarcTag(has ? dmarc.record : base, 'p', enforce || 'quarantine'), inheritNote)] });
-    add({ id: 'dmarc-reject', area: 'DMARC', order: 91, chain: 'dmarc', apply: (r) => setDmarcTag(r, 'p', 'reject'), max: 5, earned: has && p === 'reject' ? 5 : 0, unknown, coveredBy: noMail ? 'dmarc-quarantine' : null,
-      title: 'Then move DMARC to p=reject',
+      records: [rec(at, 'TXT', setDmarcTag(base, polTag, enforce || 'quarantine'), inheritNote)] });
+    add({ id: 'dmarc-reject', area: 'DMARC', order: 91, chain: 'dmarc', apply: (r) => setDmarcTag(r, polTag, 'reject'), max: 5, earned: has && p === 'reject' ? 5 : 0, unknown, coveredBy: noMail ? 'dmarc-quarantine' : null,
+      title: `Then move DMARC to ${polTag}=reject`,
       why: 'Reject refuses forged mail outright instead of filing it in spam.',
       effort: 'careful', risk: noMail ? 'safe' : 'blocks',
       riskNote: noMail ? null : 'Wait until quarantine has run for a few weeks with no real mail going to spam.',
-      records: [rec(at, 'TXT', setDmarcTag(has ? dmarc.record : base, 'p', 'reject'), inheritNote)] });
+      records: [rec(at, 'TXT', setDmarcTag(base, polTag, 'reject'), inheritNote)] });
   }
 
   // (the chained records are rebuilt below, once the steps are in order)
@@ -245,7 +297,7 @@ export function scoreReport({ domain, spf, dkim, dmarc, mx = { hosts: [] }, sts 
   // should read after that step and every one before it.
   const start = {
     spf: spf?.root?.status === 'ok' ? spfRec : null,
-    dmarc: dmarc?.record && !(dmarc.errors || []).length ? dmarc.record : `v=DMARC1; p=none; rua=mailto:dmarc-reports@${domain}`,
+    dmarc: !dmarc?.record ? `v=DMARC1; p=none; rua=mailto:dmarc-reports@${domain}` : (dmarc.errors || []).length ? repairDmarc(dmarc.record) : dmarc.record,
   };
   const host = { spf: domain, dmarc: dmarc?.inherited ? dmarc.queried : `_dmarc.${domain}` };
   const cur = { ...start };
@@ -283,10 +335,9 @@ export function extrasGuide({ domain, mx = { hosts: [] }, bimi = {}, dmarc = {},
   const noMail = !!mx.nullMx;
   let mxGuide = null;
   if (!noMail && !(mx.hosts || []).length && mx.grade !== 'unknown') {
-    const provider = detectProvider(mx.hosts);
     mxGuide = { points: 0, why: 'MX records say which servers accept mail for this domain. They don\'t change the score, but without them nobody can reach you.',
       records: [rec(domain, 'MX', '0 .', 'Only if this domain never receives mail (null MX, RFC 7505). It also lowers what SPF and DMARC need for 100.')],
-      steps: [`Add the MX records ${provider ? provider.name : 'your mail provider'} gives you in its domain setup page, with the priorities it lists.`,
+      steps: ['Add the MX records your mail provider gives you in its domain setup page, with the priorities it lists.',
         'Or, if this domain never receives mail, publish the null MX record below instead.'] };
   }
   let bimiGuide = null;

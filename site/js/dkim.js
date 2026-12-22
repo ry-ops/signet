@@ -38,9 +38,10 @@ export function parseDkim(record) {
 
 function b64ToBytes(b64) {
   const clean = b64.replace(/\s+/g, '');
-  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(clean)) return null;
+  if (!/^[A-Za-z0-9+/]*={0,2}$/.test(clean) || clean.length % 4 === 1) return null;
   if (typeof atob === 'function') {
-    const bin = atob(clean);
+    let bin;
+    try { bin = atob(clean); } catch { return null; }
     const out = new Uint8Array(bin.length);
     for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
     return out;
