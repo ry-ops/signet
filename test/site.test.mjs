@@ -104,3 +104,28 @@ test('the function drawing has a still frame: lit by default, motion only when a
   assert.doesNotMatch(css.split('@media (prefers-reduced-motion:no-preference)')[0], /\.fnode\{[^}]*opacity:\s*0/);
   assert.match(css, /\.art \.fnode\{animation:fnode/);
 });
+
+test('workflows: GitHub-owned actions pinned to a full SHA, read-only by default, no injection-prone patterns', () => {
+  const dir = '.github/workflows';
+  for (const f of execFileSync('ls', [dir], { encoding: 'utf8' }).split('\n').filter((n) => n.endsWith('.yml'))) {
+    const wf = readFileSync(`${dir}/${f}`, 'utf8');
+    for (const [, ref] of wf.matchAll(/uses:\s*([^\s#]+)/g)) assert.match(ref, /^(actions|github)\/[\w.\/-]+@[0-9a-f]{40}$/, `${f}: ${ref}`);
+    assert.match(wf, /^permissions:\n {2}contents: read$/m, `${f}: top-level permissions must be contents: read`);
+    assert.doesNotMatch(wf, /pull_request_target|workflow_run/, f);
+    for (const line of wf.split('\n').filter((l) => /\$\{\{\s*github\.event\./.test(l))) assert.doesNotMatch(line, /run:/, `${f}: untrusted event data in a run step`);
+  }
+});
+
+test('the page has a Content Security Policy whose script hash matches its inline script', async () => {
+  const { createHash } = await import('node:crypto');
+  for (const p of ['site/index.html', 'site/404.html']) {
+    const html = readFileSync(p, 'utf8');
+    const csp = (html.match(/<meta http-equiv="Content-Security-Policy" content="([^"]+)">/) || [])[1];
+    assert.ok(csp, p);
+    assert.match(csp, /default-src 'none'/); assert.match(csp, /base-uri 'none'/); assert.doesNotMatch(csp, /script-src[^;]*'unsafe-(inline|eval)'/);
+    const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+    assert.equal(inline.length, 1, p);
+    const hash = createHash('sha256').update(inline[0]).digest('base64');
+    assert.ok(csp.includes(`'sha256-${hash}'`), `${p}: inline script hash not in CSP`);
+  }
+});
