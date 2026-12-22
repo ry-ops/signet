@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { txtData, cleanDomain, isValidDomain, makeResolver } from '../site/js/dns.js';
+import { countingResolver, txtData, cleanDomain, isValidDomain, makeResolver } from '../site/js/dns.js';
 
 test('txtData joins quoted strings and handles escapes', () => {
   assert.equal(txtData('"v=spf1 include:a.com " "-all"'), 'v=spf1 include:a.com -all');
@@ -53,4 +53,12 @@ test('resolver tries the Worker last when one is set, and caches', async () => {
   assert.equal(r.via, 'Worker'); assert.equal(r.answers[0].data, '10 mx.x.com.');
   await resolve('x.com', 'MX');
   assert.equal(f.seen.length, 3);
+});
+
+test('countingResolver records each query and passes the answer through', async () => {
+  const inner = async (n, t) => ({ status: 'NOERROR', answers: [{ data: `${n}/${t}` }] });
+  const r = countingResolver(inner);
+  assert.equal((await r('a.com', 'TXT')).answers[0].data, 'a.com/TXT');
+  await r('b.com', 'MX');
+  assert.deepEqual(r.calls, ['a.com|TXT', 'b.com|MX']);
 });

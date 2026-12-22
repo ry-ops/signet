@@ -27,7 +27,8 @@ export function parseSelectors(input) {
 
 export function parseDkim(record) {
   const tags = {};
-  for (const part of record.split(';')) {
+  for (const raw of record.split(';')) {
+    const part = raw.trim();
     const eq = part.indexOf('=');
     if (eq < 1) continue;
     tags[part.slice(0, eq).trim().toLowerCase()] = part.slice(eq + 1).trim();

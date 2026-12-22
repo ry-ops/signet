@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseSpf, checkSpf, isIPv6 } from '../site/js/spf.js';
+import { pickSpf, isIPv4, effectiveAll, parseSpf, checkSpf, isIPv6 } from '../site/js/spf.js';
 import { zoneResolver } from './zone.mjs';
 
 test('parseSpf reads qualifiers, mechanisms and modifiers', () => {
@@ -65,4 +65,24 @@ test('void lookups and ptr warnings', async () => {
 test('a failed DNS lookup is reported, not graded as missing', async () => {
   const r = await checkSpf('e.com', zoneResolver({ 'e.com|TXT': 'ERROR' }));
   assert.equal(r.grade, 'unknown');
+});
+
+test('pickSpf keeps only v=spf1 records', () => {
+  assert.deepEqual(pickSpf(['v=spf1 -all', 'v=spf10 a', 'V=SPF1', 'spf1 -all', '  v=spf1 mx ~all']), ['v=spf1 -all', 'V=SPF1', '  v=spf1 mx ~all']);
+});
+
+test('isIPv4 accepts dotted quads only', () => {
+  assert.ok(isIPv4('192.0.2.1')); assert.ok(isIPv4('0.0.0.0'));
+  for (const bad of ['256.1.1.1', '1.2.3', '1.2.3.4.5', 'a.b.c.d', '1.2.3.-4', '']) assert.ok(!isIPv4(bad), bad);
+});
+
+test('effectiveAll follows redirect and reports a missing all', async () => {
+  const z = (await import('./zone.mjs')).zoneResolver({
+    'r.com|TXT': ['v=spf1 redirect=_spf.r.com'], '_spf.r.com|TXT': ['v=spf1 ip4:192.0.2.1 -all'],
+    'd.com|TXT': ['v=spf1 mx ~all'], 'n.com|TXT': ['v=spf1 ip4:192.0.2.1'],
+  });
+  assert.equal(effectiveAll((await checkSpf('r.com', z)).root), '-');
+  assert.equal(effectiveAll((await checkSpf('d.com', z)).root), '~');
+  assert.equal(effectiveAll((await checkSpf('n.com', z)).root), null);
+  assert.equal(effectiveAll(null), null);
 });

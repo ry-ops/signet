@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { assessKey, checkDkim, parseSelectors, rsaKeyBits } from '../site/js/dkim.js';
+import { parseDkim, assessKey, checkDkim, parseSelectors, rsaKeyBits } from '../site/js/dkim.js';
 import { zoneResolver } from './zone.mjs';
 
 const spki = (bits) => generateKeyPairSync('rsa', { modulusLength: bits }).publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
@@ -44,4 +44,10 @@ test('nothing found with no typed selector is unknown, NX hint shown', async () 
   const r = await checkDkim('x.com', zoneResolver({}, ['_domainkey.x.com']));
   assert.equal(r.grade, 'unknown'); assert.equal(r.baseNx, true);
   assert.ok(r.findings.some((f) => /doesn't exist in DNS/.test(f.text)));
+});
+
+test('parseDkim reads tags, lowercases names and skips broken parts', () => {
+  assert.deepEqual(parseDkim('v=DKIM1; K=rsa; p=abc=; junk; =x; t=y:s'), { v: 'DKIM1', k: 'rsa', p: 'abc=', t: 'y:s' });
+  assert.deepEqual(parseDkim('p='), { p: '' });
+  assert.deepEqual(parseDkim(''), {});
 });
