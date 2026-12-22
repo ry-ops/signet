@@ -3,9 +3,12 @@ main = "src/index.js"
 compatibility_date = "2026-12-01"
 
 # Comma-separated list of sites allowed to call this Worker from a browser.
-# Set it to your github.io origin once the site is live, for example:
-# ALLOWED_ORIGINS = "https://ry-ops.github.io"
+# "*" lets any site use it, which is handy while you try it out. Set it to your
+# own site's origin once it is live, for example "https://<you>.github.io".
+# Signet's own copy (signet-api.ry-ops.dev) uses "https://ry-ops.github.io".
 [vars]
 ALLOWED_ORIGINS = "*"
 
-# The Worker stores nothing. Leave observability/logpush off.
+# The Worker stores nothing. Keep logs off.
+[observability]
+enabled = false

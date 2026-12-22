@@ -33,7 +33,7 @@ Three things a page on github.io can't do:
    Cloudflare's DoH JSON API first and Google's second. Parsing, SPF include
    expansion and lookup counting, DKIM key-size reading and grading are plain
    JavaScript modules with unit tests (`site/js`, `test/`).
-2. **An optional Cloudflare Worker (`worker/`) does items 1 and 2**, plus a
+2. **A small Cloudflare Worker (`worker/`) does items 1 and 2**, plus a
    `/dns` fallback for browsers that block both public resolvers. It:
    - stores nothing and has no bindings (no KV, D1, R2 or logs);
    - only fetches URLs it builds itself from a validated domain name, so it
@@ -41,15 +41,20 @@ Three things a page on github.io can't do:
    - refuses MTA-STS redirects (RFC 8461) and caps file sizes (64 KB policy,
      32 KB logo);
    - limits browser callers with `ALLOWED_ORIGINS`.
-   The site works fully without it; those two checks then say they need it.
+   Everything else works without it; those two checks then say they need it.
+   Signet's copy has run at `signet-api.ry-ops.dev` since 2026-12-22, allowing
+   only `https://ry-ops.github.io`; a Deploy to Cloudflare button lets anyone
+   run their own.
 3. **No SMTP/STARTTLS check.** Not possible on Pages or Workers. If I want it
    later it needs a small VM or container somewhere, which is a separate
    decision.
 
 ## Consequences
 
-- Domains people check go from their browser to Cloudflare or Google DNS,
-  never to anything I run. The page says so.
+- Domains people check go from their browser to Cloudflare or Google DNS.
+  When a domain publishes MTA-STS or BIMI, the page also sends that domain
+  name to the Worker so it can fetch the file; the Worker stores nothing and
+  its logs are off. The page and README say so.
 - DKIM can't be discovered exhaustively, because DNS has no way to list
   selectors. Signet tries about 40 common provider selectors plus the ones a
   person types, and says plainly when "not found" may only mean "not guessed".
@@ -58,5 +63,6 @@ Three things a page on github.io can't do:
   names; unusual suffixes may be wrong.
 - Tested since: the live site on github.io queries Cloudflare's DoH JSON API
   cross-origin from real browsers (Chrome, desktop and phone widths), Google's
-  endpoint is configured as the fallback but hasn't been exercised from a browser. The Worker is written and unit tested but not deployed, so the
-  MTA-STS policy-file and BIMI-logo checks show that they need it.
+  endpoint is configured as the fallback but hasn't been exercised from a browser. The Worker was deployed on 2026-12-22;
+  its MTA-STS and BIMI endpoints were checked against real domains, and its
+  CORS answer only names the github.io origin.
