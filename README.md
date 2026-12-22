@@ -2,7 +2,7 @@
 
 **Can someone send mail as you? Signet checks a domain's SPF, DKIM and DMARC records — plus MX, MTA-STS, TLS-RPT and BIMI — in your browser, scores them out of 100, and gives you the exact DNS records to paste to reach 100.**
 
-**Live site: https://ry-ops.github.io/signet/** · MIT licensed · no sign-up, no backend, nothing stored
+**Live site: https://ry-ops.github.io/signet/** · **[Wiki](https://github.com/ry-ops/signet/wiki)** · MIT licensed · no sign-up, no backend, nothing stored
 
 ![Signet's home page: "Can someone send mail as you?" with the domain form and the SPF, DKIM, DMARC drawing](docs/screenshots/desktop-light.png)
 
@@ -23,6 +23,8 @@
 - [Run it, change it, deploy it](#run-it-change-it-deploy-it)
 - [Repository layout](#repository-layout)
 - [Support](#support)
+
+For longer guides — reaching 100 safely, each record in depth, troubleshooting, architecture and contributing — see the **[wiki](https://github.com/ry-ops/signet/wiki)**.
 
 ---
 
