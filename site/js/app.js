@@ -5,7 +5,7 @@ import { checkSpf, LOOKUP_LIMIT } from './spf.js';
 import { checkDmarc } from './dmarc.js';
 import { checkDkim, parseSelectors, COMMON_SELECTORS } from './dkim.js';
 import { checkMx, checkMtaStsDns, checkTlsRpt, checkBimiDns } from './extras.js';
-import { scoreReport } from './score.js';
+import { scoreReport, extrasGuide } from './score.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const SVGNS = 'http://www.w3.org/2000/svg';
@@ -109,17 +109,30 @@ function renderDkim(r, typed) {
   return rcard('r-dkim', 'DKIM', r.grade, what, findingList(r.findings), ...keys);
 }
 
-function renderExtras(mx, sts, tls, bimi, domain) {
+// "How to add it" under one delivery extra. Points only for the parts the score counts.
+function extraGuide(g) {
+  if (!g) return null;
+  return h('div', { class: 'guide' },
+    h('h5', {}, 'How to add it', g.points ? h('span', { class: 'gain' }, `+${g.points} points`) : h('span', { class: 'nopts' }, 'Not scored')),
+    h('p', {}, g.why),
+    ...(g.blockers || []).map((b) => h('p', { class: 'note watch' }, h('b', {}, 'First: '), b)),
+    g.steps?.length ? h('ol', { class: 'how' }, g.steps.map((x) => h('li', {}, x))) : null,
+    ...(g.records || []).map(pathRecord),
+    g.riskNote ? h('p', { class: 'note safe' }, g.riskNote) : null);
+}
+
+function renderExtras(mx, sts, tls, bimi, domain, sc, dmarc) {
+  const guide = extrasGuide({ domain, mx, bimi, dmarc, items: sc.items });
   const stsBox = h('div');
   const bimiBox = h('div');
   const list = mx.hosts.length && !mx.nullMx ? h('ol', { class: 'mx' }, mx.hosts.map((m) => h('li', {}, m.host, h('span', {}, ` · priority ${m.pref}`)))) : null;
-  const el = rcard('r-more', 'Delivery extras', 'info', 'Where your mail is delivered, whether it travels encrypted, and your logo. All optional.',
+  const el = rcard('r-more', 'Delivery extras', 'info', 'Where your mail is delivered, whether it travels encrypted, and your logo. MTA-STS and TLS-RPT count for 5 points each; MX and BIMI don\'t change the score.',
     h('div', { class: 'xgrid' },
       h('div', {}, h('h4', {}, 'MX ', badge(mx.grade)), findingList(mx.findings), list,
-        h('p', { class: 'small' }, mx.dnssec ? 'DNSSEC: the resolver checked these answers\' signatures.' : 'DNSSEC: not checked (unsigned, or the resolver didn\'t say).')),
-      h('div', {}, h('h4', {}, 'MTA-STS ', badge(sts.grade)), findingList(sts.findings), recordBox(`TXT at _mta-sts.${domain}`, sts.record), stsBox),
-      h('div', {}, h('h4', {}, 'TLS-RPT ', badge(tls.grade)), findingList(tls.findings), recordBox(`TXT at _smtp._tls.${domain}`, tls.record)),
-      h('div', {}, h('h4', {}, 'BIMI ', badge(bimi.grade)), findingList(bimi.findings), recordBox(`TXT at default._bimi.${domain}`, bimi.record), bimiBox)));
+        h('p', { class: 'small' }, mx.dnssec ? 'DNSSEC: the resolver checked these answers\' signatures.' : 'DNSSEC: not checked (unsigned, or the resolver didn\'t say).'), extraGuide(guide.mx)),
+      h('div', {}, h('h4', {}, 'TLS-RPT ', badge(tls.grade)), findingList(tls.findings), recordBox(`TXT at _smtp._tls.${domain}`, tls.record), extraGuide(guide.tls)),
+      h('div', {}, h('h4', {}, 'MTA-STS ', badge(sts.grade)), findingList(sts.findings), recordBox(`TXT at _mta-sts.${domain}`, sts.record), stsBox, extraGuide(guide.sts)),
+      h('div', {}, h('h4', {}, 'BIMI ', badge(bimi.grade)), findingList(bimi.findings), recordBox(`TXT at default._bimi.${domain}`, bimi.record), bimiBox, extraGuide(guide.bimi))));
   if (sts.record) workerCheck(`/mta-sts?domain=${encodeURIComponent(domain)}`, stsBox, (j) => j.ok
     ? [h('p', { class: 'ok' }, `Policy file found: mode ${j.policy.mode}, ${j.policy.mx.length} mx line${j.policy.mx.length === 1 ? '' : 's'}, max_age ${j.policy.maxAge}s.`), ...(j.warnings || []).map((w) => h('p', { class: 'amber' }, w)), recordBox(j.url, j.text)]
     : [h('p', { class: 'bad' }, `Policy file problem: ${j.error || (j.policy?.errors || []).join(' ')}`)]);
@@ -230,7 +243,7 @@ async function run(domain, selectorText) {
     return;
   }
   const sc = scoreReport({ domain, spf, dkim, dmarc, mx, sts, tls });
-  out.replaceChildren(renderSummary(domain, spf, dkim, dmarc, sc), renderPath(sc), renderSpf(spf), renderDkim(dkim, typed), renderDmarc(dmarc), renderExtras(mx, sts, tls, bimi, domain));
+  out.replaceChildren(renderSummary(domain, spf, dkim, dmarc, sc), renderPath(sc), renderSpf(spf), renderDkim(dkim, typed), renderDmarc(dmarc), renderExtras(mx, sts, tls, bimi, domain, sc, dmarc));
   out.focus({ preventScroll: true });
 }
 

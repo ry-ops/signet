@@ -19,6 +19,9 @@ mail as that domain and what to change.
   `pct`, and checks that outside report addresses have published permission
   (`<domain>._report._dmarc.<their-domain>`).
 - **Extras**: MX (including null MX), MTA-STS, TLS-RPT, BIMI and the DNSSEC flag.
+  Each missing one gets a "How to add it" block with the records to publish
+  (the MTA-STS policy file is filled in with your MX hosts). TLS-RPT and MTA-STS
+  are worth 5 points each; MX and BIMI don't change the score.
 - An overall A–F grade with a fix for each problem.
 
 Links are shareable: `?domain=example.com&selectors=selector1`.
