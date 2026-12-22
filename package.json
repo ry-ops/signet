@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Check a domain's SPF, DKIM and DMARC records in the browser.",
+  "description": "Check a domain's SPF, DKIM, DMARC, MX, MTA-STS, TLS-RPT and BIMI records in the browser, score them out of 100 and get the records to fix them.",
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "serve": "python3 -m http.server 8080 --directory site"
