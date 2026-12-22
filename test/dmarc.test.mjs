@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseDmarc, checkDmarc, orgDomain } from '../site/js/dmarc.js';
+import { pickDmarc, parseDmarc, checkDmarc, orgDomain } from '../site/js/dmarc.js';
 import { zoneResolver } from './zone.mjs';
 
 test('orgDomain heuristic', () => {
@@ -52,4 +52,10 @@ test('two records fail; weaker sp warns', async () => {
   assert.equal(two.grade, 'fail');
   const sp = await checkDmarc('x.com', zoneResolver({ '_dmarc.x.com|TXT': ['v=DMARC1; p=reject; sp=none; rua=mailto:d@x.com'] }));
   assert.ok(sp.findings.some((f) => /weaker policy/.test(f.text)));
+});
+
+test('pickDmarc keeps only DMARC1 records', () => {
+  assert.deepEqual(pickDmarc(['v=DMARC1; p=none', 'v=spf1 -all', ' V = DMARC1 ;p=reject', 'v=DMARC10; p=none', 'v=DMARC1']),
+    ['v=DMARC1; p=none', ' V = DMARC1 ;p=reject', 'v=DMARC1']);
+  assert.deepEqual(pickDmarc([]), []);
 });

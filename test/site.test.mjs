@@ -83,3 +83,24 @@ test('section numbers run in order with no gaps', () => {
   const nums = [...page.matchAll(/<span class="run"><b>(\d{3})<\/b>/g)].map((m) => +m[1]);
   assert.deepEqual(nums, nums.map((_, i) => i));
 });
+
+test('test counts on the page match the tests, and every exported function has one', async () => {
+  const { countTests } = await import('../scripts/testcounts.mjs');
+  const tc = countTests();
+  assert.ok(page.includes(`data-tests="${tc.total}">${tc.total} tests</b>`), `page says a different test total than ${tc.total}: run python3 scripts/page.py site`);
+  const rows = [...page.matchAll(/<tr><th scope="row"><code>(\w+)<\/code><\/th><td>([^<]+)<\/td><td class="num">(\d+)<\/td><\/tr>/g)].map(([, fn, m, n]) => [fn, m, +n]);
+  assert.deepEqual(rows, tc.functions.map((f) => [f.fn, f.module, f.tests]));
+  const untested = tc.functions.filter((f) => f.tests === 0).map((f) => `${f.module} ${f.fn}`);
+  assert.deepEqual(untested, [], `functions with no test: ${untested.join(', ')}`);
+  for (const fn of ['makeResolver', 'checkSpf', 'checkDkim', 'checkDmarc', 'checkMx', 'checkMtaStsDns', 'checkTlsRpt', 'checkBimiDns', 'scoreReport', 'extrasGuide']) {
+    const n = tc.functions.find((f) => f.fn === fn && f.module.startsWith('site/')).tests;
+    const label = `${n} test${n === 1 ? '' : 's'}`;
+    assert.ok(page.includes(`font-weight="600">${fn}</text><text class="tcount"`), `${fn} not in drawing`);
+    assert.equal((page.match(new RegExp(`>${fn}</text><text class="tcount"[^>]*>${label}<`, 'g')) || []).length, 2, `${fn} count in drawing`);
+  }
+});
+
+test('the function drawing has a still frame: lit by default, motion only when allowed', () => {
+  assert.doesNotMatch(css.split('@media (prefers-reduced-motion:no-preference)')[0], /\.fnode\{[^}]*opacity:\s*0/);
+  assert.match(css, /\.art \.fnode\{animation:fnode/);
+});

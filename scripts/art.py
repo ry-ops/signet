@@ -184,3 +184,65 @@ def seal_h1():
     return ('<svg class="seal" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="18" fill="var(--accent)"/>'
             '<circle cx="20" cy="20" r="12.5" fill="none" stroke="var(--bg)" stroke-opacity=".55" stroke-width="1.4"/>'
             '<path d="M13.5 20.5l4.5 4.5 8.5-10" fill="none" stroke="var(--bg)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/></svg>')
+
+
+# ---- How it works: the functions a check runs, each with its test count ----------------------
+# Numbers come from scripts/testcounts.mjs, so the drawing can't drift from the tests.
+CHECKS = ["checkSpf", "checkDkim", "checkDmarc", "checkMx", "checkMtaStsDns", "checkTlsRpt", "checkBimiDns"]
+
+def _tests(n):
+    return f"{n} test" + ("" if n == 1 else "s")
+
+def fnode(x, y, w, name, n, i, cls=""):
+    return (f'<g class="fnode{(" " + cls) if cls else ""}" style="--i:{i}"><rect x="{x}" y="{y}" width="{w}" height="40" rx="8"/>'
+            f'<text class="mono" x="{x+14}" y="{y+25}" font-size="13" font-weight="600">{name}</text>'
+            f'<text class="tcount" x="{x+w-14}" y="{y+25}" text-anchor="end">{_tests(n)}</text></g>')
+
+def fns_wide(tests):
+    o = ['<svg class="art wide" viewBox="0 0 1200 430" role="img" aria-labelledby="fw-t fw-d">',
+         '<title id="fw-t">The functions that run when you check a domain, and how many tests each has</title>',
+         '<desc id="fw-d">A domain goes to makeResolver, which asks public DNS. Seven checks run side by side: '
+         + ", ".join(f"{c} ({_tests(tests[c])})" for c in CHECKS)
+         + f'. Their results go to scoreReport ({_tests(tests["scoreReport"])}), then extrasGuide ({_tests(tests["extrasGuide"])}), and become your report.</desc>']
+    ys = [22 + k * 56 for k in range(len(CHECKS))]
+    # wires
+    for k, y in enumerate(ys):
+        o.append(f'<path class="fwire" d="M262 215 C310 215 310 {y+20} 360 {y+20}"/>')
+        o.append(f'<path class="fwire" d="M600 {y+20} C660 {y+20} 660 175 720 175"/>')
+    o.append('<path class="fwire" d="M120 150 V195"/>')
+    o.append('<path class="fwire" d="M840 195 V245"/><path class="fwire" d="M960 175 H1010"/><path class="fwire" d="M960 265 C985 265 985 230 1010 230"/>')
+    o.append('<g class="fnode" style="--i:0"><rect class="dom" x="40" y="110" width="160" height="40" rx="20"/>'
+             '<text class="mono" x="120" y="135" text-anchor="middle" font-size="13">example.com</text></g>')
+    o.append('<text class="note dim" x="40" y="96">you type a domain</text>')
+    o.append(fnode(22, 195, 240, "makeResolver", tests["makeResolver"], 1))
+    o.append('<text class="note dim" x="22" y="262">public DNS over HTTPS</text>')
+    for k, (c, y) in enumerate(zip(CHECKS, ys)):
+        o.append(fnode(360, y, 240, c, tests[c], 2 + k))
+    o.append(fnode(720, 155, 240, "scoreReport", tests["scoreReport"], 10, "key"))
+    o.append(fnode(720, 245, 240, "extrasGuide", tests["extrasGuide"], 11))
+    o.append('<g class="fnode" style="--i:12"><rect class="rep" x="1010" y="140" width="160" height="120" rx="12"/>'
+             '<text x="1090" y="182" text-anchor="middle" font-weight="650" font-size="16">Your report</text>'
+             '<text class="note dim" x="1090" y="208" text-anchor="middle">score out of 100</text>'
+             '<text class="note dim" x="1090" y="228" text-anchor="middle">steps to reach it</text></g>')
+    o.append(f'<text class="note dim" x="720" y="330">every name here is a function in the code;</text>')
+    o.append(f'<text class="note dim" x="720" y="348">the green number is how many tests call it</text>')
+    o.append('</svg>')
+    return "".join(o)
+
+def fns_narrow(tests):
+    o = ['<svg class="art narrow" viewBox="0 0 400 760" role="img" aria-labelledby="fn-t fn-d">',
+         '<title id="fn-t">The functions that run when you check a domain, and how many tests each has</title>',
+         '<desc id="fn-d">makeResolver asks public DNS, seven checks run, scoreReport and extrasGuide build your report. Each function shows its number of tests.</desc>']
+    o.append('<path class="fwire" d="M30 60 V650"/>')
+    o.append('<g class="fnode" style="--i:0"><rect class="dom" x="50" y="10" width="160" height="36" rx="18"/>'
+             '<text class="mono" x="130" y="33" text-anchor="middle" font-size="13">example.com</text></g>')
+    o.append(fnode(50, 62, 320, "makeResolver", tests["makeResolver"], 1))
+    for k, c in enumerate(CHECKS):
+        o.append(fnode(50, 130 + k * 52, 320, c, tests[c], 2 + k))
+    o.append(fnode(50, 508, 320, "scoreReport", tests["scoreReport"], 10, "key"))
+    o.append(fnode(50, 560, 320, "extrasGuide", tests["extrasGuide"], 11))
+    o.append('<g class="fnode" style="--i:12"><rect class="rep" x="50" y="620" width="320" height="64" rx="12"/>'
+             '<text x="210" y="648" text-anchor="middle" font-weight="650" font-size="15">Your report</text>'
+             '<text class="note dim" x="210" y="670" text-anchor="middle">score out of 100, steps to reach it</text></g>')
+    o.append('</svg>')
+    return "".join(o)

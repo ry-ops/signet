@@ -22,3 +22,26 @@ test('MTA-STS, TLS-RPT and BIMI records', async () => {
   assert.equal(b.logo, 'https://x.com/logo.svg'); assert.equal(b.vmc, null);
   assert.equal((await checkMtaStsDns('y.com', z)).grade, 'info');
 });
+
+test('MX lookups that fail or find no domain', async () => {
+  assert.equal((await checkMx('x.com', zoneResolver({ 'x.com|MX': 'ERROR' }))).grade, 'unknown');
+  assert.equal((await checkMx('gone.com', zoneResolver({}, ['gone.com']))).grade, 'fail');
+});
+
+test('broken MTA-STS, TLS-RPT and BIMI records fail', async () => {
+  const z = zoneResolver({
+    '_mta-sts.two.com|TXT': ['v=STSv1; id=1', 'v=STSv1; id=2'],
+    '_mta-sts.noid.com|TXT': ['v=STSv1;'],
+    '_smtp._tls.norua.com|TXT': ['v=TLSRPTv1;'],
+    'default._bimi.http.com|TXT': ['v=BIMI1; l=http://http.com/l.svg'],
+    'default._bimi.nologo.com|TXT': ['v=BIMI1; a='],
+  });
+  assert.equal((await checkMtaStsDns('two.com', z)).grade, 'fail');
+  const noid = await checkMtaStsDns('noid.com', z);
+  assert.equal(noid.grade, 'fail'); assert.equal(noid.id, null);
+  assert.equal((await checkTlsRpt('norua.com', z)).grade, 'fail');
+  assert.equal((await checkTlsRpt('none.com', z)).grade, 'info');
+  assert.equal((await checkBimiDns('http.com', z)).grade, 'fail');
+  assert.equal((await checkBimiDns('nologo.com', z)).grade, 'warn');
+  assert.equal((await checkBimiDns('none.com', z)).grade, 'info');
+});

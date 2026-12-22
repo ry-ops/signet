@@ -1,5 +1,5 @@
 # Writes site/index.html and site/404.html. Run: python3 scripts/page.py site
-import json, html, sys
+import json, html, sys, subprocess, os
 sys.path.insert(0, __import__('os').path.dirname(__file__))
 import art
 
@@ -50,6 +50,21 @@ PIPE = [
 ]
 
 def esc(s): return html.escape(s, quote=True)
+
+def test_counts():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return json.loads(subprocess.check_output(["node", "scripts/testcounts.mjs"], cwd=root))
+
+def tests_block(tc):
+    by = {f["fn"]: f["tests"] for f in tc["functions"] if not f["module"].startswith("worker/")}
+    rows = "".join(f'<tr><th scope="row"><code>{f["fn"]}</code></th><td>{f["module"]}</td><td class="num">{f["tests"]}</td></tr>' for f in tc["functions"])
+    n = len(tc["functions"])
+    return by, (f'<p class="intro tests-line">Signet has <b data-tests="{tc["total"]}">{tc["total"]} tests</b> in {len(tc["files"])} files. '
+                f'All <span data-fns="{n}">{n}</span> exported functions have at least one, and the tests fail if a new function arrives without one.</p>'
+                f'<details class="opt"><summary>Every function and its tests</summary><div>'
+                f'<table class="tbl stack fntbl"><caption>Tests that call each function, directly or through a test helper</caption>'
+                f'<thead><tr><th scope="col">Function</th><th scope="col">File</th><th scope="col" class="num">Tests</th></tr></thead>'
+                f'<tbody>{rows}</tbody></table></div></details>')
 
 def ld():
     org = {"@type": "Organization", "@id": BRAND_URL + "/#org", "name": "ry-ops", "url": BRAND_URL,
@@ -184,6 +199,7 @@ def landing():
     steps = "".join(f'<li><div><h3>{esc(n)}</h3><p>{esc(t)}</p></div></li>' for n, t in HOWTO)
     rows = "".join(f'<tr><th scope="row">{a}</th><td>{esc(c)}</td><td class="num">{p}</td></tr>' for a, c, p in SCORE)
     score_sec = SCORE_SEC.replace("{rows}", rows)
+    fn_tests, tests_html = tests_block(test_counts())
     return head() + header() + f"""
 <main id="main">
 <section class="hero" id="check" aria-labelledby="h1">
@@ -293,6 +309,12 @@ def landing():
 <h2 id="how-h">How does Signet check a domain without a server?</h2>
 <p class="lede">Everything it needs is public DNS, which browsers can ask for directly. So the whole check runs on your device, and I never see what you look up.</p>
 <div class="pipebox"><ol class="pipe">{pipe}</ol><span class="packet" aria-hidden="true"></span></div>
+<figure class="drawing fns">
+{art.fns_wide(fn_tests)}
+{art.fns_narrow(fn_tests)}
+<figcaption>What runs when you press Check. Each box is a function in Signet's code, with the number of tests that call it.</figcaption>
+</figure>
+{tests_html}
 <div class="caution"><p><b>What it can't check.</b> Whether your mail servers encrypt connections (STARTTLS): browsers can't open those connections, and neither can Cloudflare Workers, which block port 25. Fetching your MTA-STS policy file and BIMI logo needs a small optional helper, because browsers won't read files from another site.</p></div>
 <h3 class="sub">How do I check my domain?</h3>
 <ol class="steps">{steps}</ol>

@@ -528,6 +528,23 @@ details.more>summary::before{content:"+ "}details.more[open]>summary::before{con
 .art .needle-gn{transform:rotate(60deg);transform-origin:200px 190px}
 .art.paused *,.art.paused{animation-play-state:paused!important}
 html.still .packet{display:none!important}
+/* How it works: functions and their tests. Still frame = everything lit. */
+.art .fnode rect{fill:var(--bg);stroke:var(--ink);stroke-width:1.1}
+.art .fnode.key rect{fill:var(--ink)} .art .fnode.key text{fill:var(--bg)} .art .fnode.key .tcount{fill:var(--ok-wash)}
+.art .fnode .dom{fill:var(--clay);stroke:none}
+.art .fnode .rep{fill:var(--ok-wash);stroke:var(--ok)}
+.art .tcount{fill:var(--ok);font-family:var(--mono);font-size:12px;font-weight:600}
+.art .fwire{fill:none;stroke:var(--clay2);stroke-width:1.3;stroke-dasharray:3 5}
+@media (prefers-reduced-motion:no-preference){
+  .art .fnode{animation:fnode 12s linear infinite both;animation-delay:calc(var(--i)*.35s)}
+  .art .tcount{animation:tcount 12s linear infinite both;animation-delay:calc(var(--i)*.35s)}
+  .art .fwire{animation:lane 1.4s linear infinite}
+}
+@keyframes fnode{0%{opacity:.15}3%,88%{opacity:1}100%{opacity:.15}}
+@keyframes tcount{0%,3%{opacity:0}7%,88%{opacity:1}100%{opacity:0}}
+.drawing.fns{margin-top:32px}
+.tests-line b{font-variant-numeric:tabular-nums}
+.fntbl code{font-size:13.5px}
 .cards .tag{display:inline-block;font:600 11px/1 var(--mono);text-transform:uppercase;letter-spacing:.06em;color:var(--accent-ink);margin-top:12px}
 .drawing .motion{top:12px;bottom:auto}
 @media (prefers-reduced-motion:no-preference){.art .slot.over.lk1{animation-name:lkr}}

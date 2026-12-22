@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { parseMtaStsPolicy, checkSvg, isValidDomain } from '../worker/src/index.js';
+import worker, { parseMtaStsPolicy, checkSvg, isValidDomain, dohTxt, mtaSts, bimi } from '../worker/src/index.js';
 
 const res = (status, body, headers = {}) => new Response(body, { status, headers });
 
@@ -44,4 +44,33 @@ test('worker BIMI: looks up the record itself, checks the SVG', async () => {
     : res(200, svg);
   const r = await (await worker.fetch(new Request('https://w.test/bimi?domain=x.com'), {}, {}, f)).json();
   assert.equal(r.logo, 'https://x.com/l.svg'); assert.equal(r.ok, true);
+});
+
+test('dohTxt joins quoted strings, keeps only TXT and fails on HTTP errors', async () => {
+  const seen = [];
+  const f = async (url) => { seen.push(url); return res(200, JSON.stringify({ Status: 0, Answer: [
+    { type: 5, data: 'alias.x.com.' }, { type: 16, data: '"v=spf1 " "-all"' }, { type: 16, data: '"say \\"hi\\""' }, { type: 16, data: 'bare' }] })); };
+  assert.deepEqual(await dohTxt('x.com', f), ['v=spf1 -all', 'say "hi"', 'bare']);
+  assert.match(seen[0], /^https:\/\/cloudflare-dns\.com\/dns-query\?name=x\.com&type=TXT$/);
+  await assert.rejects(dohTxt('x.com', async () => res(503, '')), /HTTP 503/);
+});
+
+test('mtaSts reports connection, status, size and content-type problems', async () => {
+  const fail = await mtaSts('x.com', async () => { throw new TypeError('fetch failed'); });
+  assert.equal(fail.ok, false); assert.match(fail.error, /Could not connect/);
+  const slow = await mtaSts('x.com', async () => { const e = new Error('t'); e.name = 'AbortError'; throw e; });
+  assert.equal(slow.error, 'Timed out.');
+  assert.equal((await mtaSts('x.com', async () => res(404, ''))).error, 'HTTP 404.');
+  const big = await mtaSts('x.com', async () => res(200, 'x'.repeat(65 * 1024)));
+  assert.match(big.error, /64 KB/);
+  const html = await mtaSts('x.com', async () => res(200, 'version: STSv1\nmode: enforce\nmx: mx.x.com\nmax_age: 86400\n', { 'content-type': 'text/html' }));
+  assert.equal(html.ok, true); assert.match(html.warnings[0], /text\/plain/);
+});
+
+test('bimi refuses a missing record, a missing logo and http logos', async () => {
+  const dns = (txt) => async () => res(200, JSON.stringify({ Status: 0, Answer: txt.map((data) => ({ type: 16, data })) }));
+  assert.equal((await bimi('x.com', 'default', dns([]))).error, 'No BIMI record.');
+  assert.match((await bimi('x.com', 'default', dns(['"v=BIMI1; a="']))).error, /No logo/);
+  assert.match((await bimi('x.com', 'default', dns(['"v=BIMI1; l=http://x.com/l.svg"']))).error, /https/);
+  assert.match((await bimi('x.com', 'default', dns(['"v=BIMI1; l=not a url"']))).error, /valid URL/);
 });
