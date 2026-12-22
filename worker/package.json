@@ -19,7 +19,7 @@
     ],
     "bindings": {
       "ALLOWED_ORIGINS": {
-        "description": "Sites allowed to call this Worker from a browser, comma-separated, e.g. https://you.github.io. \"*\" allows any site."
+        "description": "Sites allowed to call this Worker from a browser, comma-separated, e.g. https://you.github.io. Replace the default (Signet's own site) with yours; \"*\" allows any site."
       }
     }
   }

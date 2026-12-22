@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { pickSpf, isIPv4, effectiveAll, parseSpf, checkSpf, isIPv6 } from '../site/js/spf.js';
+import { pickSpf, isIPv4, effectiveAll, parseSpf, checkSpf, isIPv6, LOOKUP_LIMIT } from '../site/js/spf.js';
 import { zoneResolver } from './zone.mjs';
 
 test('parseSpf reads qualifiers, mechanisms and modifiers', () => {
@@ -85,4 +85,31 @@ test('effectiveAll follows redirect and reports a missing all', async () => {
   assert.equal(effectiveAll((await checkSpf('d.com', z)).root), '~');
   assert.equal(effectiveAll((await checkSpf('n.com', z)).root), null);
   assert.equal(effectiveAll(null), null);
+});
+
+test('checkSpf stops expanding past the lookup limit, so fan-out records stay cheap', async () => {
+  // Every record includes five more, five levels deep: 3,905 includes if walked in full.
+  const zone = {};
+  const name = (path) => (path.length ? path.join('-') + '.fan.example' : 'fan.example');
+  const fill = (path) => {
+    if (path.length > 4) { zone[`${name(path)}|TXT`] = ['v=spf1 -all']; return; }
+    const kids = [0, 1, 2, 3, 4].map((i) => [...path, i]);
+    zone[`${name(path)}|TXT`] = [`v=spf1 ${kids.map((k) => 'include:' + name(k)).join(' ')} -all`];
+    kids.forEach(fill);
+  };
+  fill([]);
+  const resolve = zoneResolver(zone);
+  const r = await checkSpf('fan.example', resolve);
+  assert.ok(r.lookups > LOOKUP_LIMIT);
+  assert.equal(r.stopped, true);
+  assert.ok(resolve.calls.length <= LOOKUP_LIMIT + 1, `made ${resolve.calls.length} DNS queries`);
+  assert.match(r.findings.find((f) => f.level === 'fail').text, /at least \d+ DNS lookups/);
+});
+
+test('checkSpf counts a failed MX lookup as a DNS failure, not a void lookup', async () => {
+  const r = await checkSpf('x.com', zoneResolver({ 'x.com|TXT': ['v=spf1 mx -all'], 'x.com|MX': 'ERROR' }));
+  assert.equal(r.voids, 0);
+  assert.deepEqual(r.dnsFailures, ['x.com']);
+  const none = await checkSpf('x.com', zoneResolver({ 'x.com|TXT': ['v=spf1 redirect=gone.example'] }));
+  assert.ok(none.errors.some((e) => /used in a redirect/.test(e)));
 });

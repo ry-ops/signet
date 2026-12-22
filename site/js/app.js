@@ -224,7 +224,10 @@ function loading(domain) {
   return h('p', { class: 'loading' }, ring, `Reading ${domain}'s records…`);
 }
 
+let runId = 0;
+
 async function run(domain, selectorText) {
+  const id = ++runId; // a newer check replaces this one; its results are dropped when they arrive
   const band = $('#report');
   const out = $('#results');
   const typed = parseSelectors(selectorText);
@@ -232,10 +235,21 @@ async function run(domain, selectorText) {
   out.replaceChildren(loading(domain));
   band.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
   const resolve = makeResolver({ workerUrl: CONFIG.workerUrl });
-  const [spf, dmarc, dkim, mx, sts, tls, bimi] = await Promise.all([
-    checkSpf(domain, resolve), checkDmarc(domain, resolve), checkDkim(domain, resolve, { selectors: typed }),
-    checkMx(domain, resolve), checkMtaStsDns(domain, resolve), checkTlsRpt(domain, resolve), checkBimiDns(domain, resolve),
-  ]);
+  let results;
+  try {
+    results = await Promise.all([
+      checkSpf(domain, resolve), checkDmarc(domain, resolve), checkDkim(domain, resolve, { selectors: typed }),
+      checkMx(domain, resolve), checkMtaStsDns(domain, resolve), checkTlsRpt(domain, resolve), checkBimiDns(domain, resolve),
+    ]);
+  } catch (e) {
+    if (id !== runId) return;
+    out.replaceChildren(rcard('r-err', 'Something went wrong', 'unknown', null,
+      h('p', {}, `Signet hit an error it didn't expect while reading ${domain}'s records, so there is no report. Please try again, and if it keeps happening, open an issue with the domain.`)));
+    console.error(e);
+    return;
+  }
+  if (id !== runId) return;
+  const [spf, dmarc, dkim, mx, sts, tls, bimi] = results;
   if ([spf, dmarc, mx].every((r) => r.grade === 'unknown')) {
     out.replaceChildren(rcard('r-err', 'The DNS lookups failed', 'unknown', null,
       h('p', {}, 'This browser couldn\'t reach Cloudflare\'s or Google\'s public DNS. A privacy add-on or a company network may be blocking them.'),

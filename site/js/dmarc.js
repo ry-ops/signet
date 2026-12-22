@@ -1,5 +1,6 @@
 // DMARC (RFC 7489, with notes on the newer DMARCbis tags).
 
+const MAX_REPORT_DOMAINS = 10;
 const KNOWN_TAGS = new Set(['v', 'p', 'sp', 'np', 'pct', 'rua', 'ruf', 'adkim', 'aspf', 'fo', 'rf', 'ri', 't', 'psd']);
 // Second-level labels that usually sit under a country code (co.uk, com.au ...).
 // This is a small heuristic, not the full Public Suffix List.
@@ -102,19 +103,22 @@ export async function checkDmarc(domain, resolve) {
   if ((t.adkim || '').toLowerCase() === 's' || (t.aspf || '').toLowerCase() === 's') result.findings.push({ level: 'pass', text: 'Strict alignment is on, so the From domain must match exactly (subdomains don\'t count).' });
 
   // External report destinations need permission (RFC 7489 §7.1).
-  const myOrg = orgDomain(domain);
+  // The permission is for the domain that published the record (the parent, when inherited).
+  // A provider's wildcard record answers this exact name through DNS, so there is no separate * query.
+  const owner = result.inherited ? org : domain;
+  const myOrg = orgDomain(owner);
   result.external = [];
-  for (const u of [...parsed.rua, ...parsed.ruf]) {
-    if (!u.valid || orgDomain(u.domain) === myOrg) continue;
-    if (result.external.some((e) => e.domain === u.domain)) continue;
-    const name = `${domain}._report._dmarc.${u.domain}`;
+  const targets = [...new Set([...parsed.rua, ...parsed.ruf].filter((u) => u.valid && orgDomain(u.domain) !== myOrg).map((u) => u.domain))];
+  if (targets.length > MAX_REPORT_DOMAINS) result.findings.push({ level: 'warn', text: `Reports go to ${targets.length} other domains; Signet checks the first ${MAX_REPORT_DOMAINS}. Most setups need one or two.` });
+  for (const target of targets.slice(0, MAX_REPORT_DOMAINS)) {
+    const name = `${owner}._report._dmarc.${target}`;
     const v = await resolve(name, 'TXT');
     const ok = v.answers.some((a) => /^v\s*=\s*DMARC1/i.test(a.data));
-    const wildcard = ok ? false : (await resolve(`*._report._dmarc.${u.domain}`, 'TXT')).answers.some((a) => /^v\s*=\s*DMARC1/i.test(a.data));
-    result.external.push({ domain: u.domain, record: name, authorised: ok || wildcard, failed: v.status === 'ERROR' });
-    if (v.status === 'ERROR') result.findings.push({ level: 'warn', text: `Couldn't check whether ${u.domain} accepts reports for this domain.` });
-    else if (ok || wildcard) result.findings.push({ level: 'pass', text: `${u.domain} has published permission to receive reports for ${domain}.` });
-    else result.findings.push({ level: 'fail', text: `Reports go to ${u.domain}, but it hasn't published permission at ${name}. Receivers will not send those reports.`, fix: `Ask the report provider to add TXT "v=DMARC1" at ${name}.` });
+    const failed = v.status === 'ERROR' || v.status === 'SERVFAIL';
+    result.external.push({ domain: target, record: name, authorised: ok, failed });
+    if (failed) result.findings.push({ level: 'warn', text: `Couldn't check whether ${target} accepts reports for this domain.` });
+    else if (ok) result.findings.push({ level: 'pass', text: `${target} has published permission to receive reports for ${owner}.` });
+    else result.findings.push({ level: 'fail', text: `Reports go to ${target}, but it hasn't published permission at ${name}. Receivers will not send those reports.`, fix: `Ask the report provider to add TXT "v=DMARC1" at ${name}.` });
   }
 
   result.grade = result.findings.some((f) => f.level === 'fail') ? 'fail' : result.findings.some((f) => f.level === 'warn') ? 'warn' : 'pass';

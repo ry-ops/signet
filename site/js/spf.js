@@ -69,6 +69,7 @@ export function parseSpf(record) {
   return { terms, errors };
 }
 
+const PAST_LIMIT = 'Not followed: SPF is already past 10 lookups here, so receivers stop with a permanent error.';
 const hasMacro = (s) => typeof s === 'string' && s.includes('%');
 
 /**
@@ -104,7 +105,7 @@ export async function checkSpf(domain, resolve) {
     const spfs = pickSpf(r.answers.map((a) => a.data));
     if (spfs.length === 0) {
       node.status = 'none';
-      if (via) { state.voids += r.answers.length === 0 ? 1 : 0; state.errors.push(`${name} is used in an ${via} but has no SPF record, which makes the whole SPF check fail (permerror).`); }
+      if (via) { state.voids += r.answers.length === 0 ? 1 : 0; state.errors.push(`${name} is used in ${via === 'include' ? 'an include' : 'a redirect'} but has no SPF record, which makes the whole SPF check fail (permerror).`); }
       return node;
     }
     if (spfs.length > 1) {
@@ -131,6 +132,9 @@ export async function checkSpf(domain, resolve) {
       if (t.mechanism === 'ip4') { state.ip4.push(t.value + (t.cidr || '')); continue; }
       if (t.mechanism === 'ip6') { state.ip6.push(t.value + (t.cidr || '')); continue; }
       if (LOOKUP_MECHS.has(t.mechanism)) { state.lookups++; term.counts = true; }
+      // Past the limit receivers stop with a permerror, so stop expanding too. This also keeps
+      // a hostile record (includes that fan out to more includes) from growing without bound.
+      if (term.counts && state.lookups > LOOKUP_LIMIT) { term.note = PAST_LIMIT; state.stopped = true; continue; }
       const target = t.value || name;
       if (hasMacro(target)) { term.note = 'Uses SPF macros, so it depends on the sender and can\'t be expanded here.'; continue; }
       if (t.mechanism === 'include') {
@@ -140,7 +144,8 @@ export async function checkSpf(domain, resolve) {
         if (!ok) term.note = 'No A or AAAA records here (a "void" lookup).';
       } else if (t.mechanism === 'mx') {
         const mx = await resolve(target, 'MX');
-        if (!mx.answers.length) { if (mx.status === 'NOERROR' || mx.status === 'NXDOMAIN') state.voids++; term.note = 'No MX records here (a "void" lookup).'; }
+        if (mx.status === 'ERROR' || mx.status === 'SERVFAIL') { state.dnsFailures.push(target); term.note = 'The MX lookup failed.'; }
+        else if (!mx.answers.length) { state.voids++; term.note = 'No MX records here (a "void" lookup).'; }
         else if (mx.answers.length > 10) { state.errors.push(`${target} has ${mx.answers.length} MX hosts; SPF allows at most 10 for an mx mechanism.`); }
         else term.note = `${mx.answers.length} MX host${mx.answers.length === 1 ? '' : 's'}.`;
       } else if (t.mechanism === 'ptr') {
@@ -155,7 +160,8 @@ export async function checkSpf(domain, resolve) {
       if (hasAll) { redirect.note = 'Ignored, because this record already ends with an all mechanism.'; }
       else {
         state.lookups++; redirect.counts = true;
-        if (hasMacro(redirect.value)) redirect.note = 'Uses SPF macros; can\'t be expanded here.';
+        if (state.lookups > LOOKUP_LIMIT) { redirect.note = PAST_LIMIT; state.stopped = true; }
+        else if (hasMacro(redirect.value)) redirect.note = 'Uses SPF macros; can\'t be expanded here.';
         else redirect.child = await walk(redirect.value.toLowerCase(), depth + 1, [...path, name], 'redirect');
       }
     }
@@ -165,7 +171,7 @@ export async function checkSpf(domain, resolve) {
   }
 
   const root = await walk(domain, 0, [], null);
-  const result = { domain, root, lookups: state.lookups, voids: state.voids, errors: state.errors, warnings: state.warnings, ip4: state.ip4, ip6: state.ip6, dnsFailures: state.dnsFailures };
+  const result = { domain, root, stopped: !!state.stopped, lookups: state.lookups, voids: state.voids, errors: state.errors, warnings: state.warnings, ip4: state.ip4, ip6: state.ip6, dnsFailures: state.dnsFailures };
 
   // Grade
   const findings = [];
@@ -176,7 +182,7 @@ export async function checkSpf(domain, resolve) {
     result.grade = 'fail';
     findings.push({ level: 'fail', text: 'No SPF record. Anyone can claim to send mail from this domain as far as SPF is concerned.', fix: `Publish a TXT record at ${domain} that lists who sends your mail, ending in ~all or -all.` });
   } else {
-    if (state.lookups > LOOKUP_LIMIT) findings.push({ level: 'fail', text: `SPF needs ${state.lookups} DNS lookups. The limit is ${LOOKUP_LIMIT}, so receivers return a permanent error and SPF fails for every message.`, fix: 'Remove includes you no longer use, or replace some includes with the ip4/ip6 ranges they publish ("flattening"), and keep those up to date.' });
+    if (state.lookups > LOOKUP_LIMIT) findings.push({ level: 'fail', text: `SPF needs ${state.stopped ? 'at least ' : ''}${state.lookups} DNS lookups. The limit is ${LOOKUP_LIMIT}, so receivers return a permanent error and SPF fails for every message.`, fix: 'Remove includes you no longer use, or replace some includes with the ip4/ip6 ranges they publish ("flattening"), and keep those up to date.' });
     else if (state.lookups >= 8) findings.push({ level: 'warn', text: `SPF uses ${state.lookups} of ${LOOKUP_LIMIT} DNS lookups. One more provider could push it over.` });
     else findings.push({ level: 'pass', text: `SPF uses ${state.lookups} of ${LOOKUP_LIMIT} DNS lookups.` });
     if (state.voids > VOID_LIMIT) findings.push({ level: 'fail', text: `${state.voids} lookups return nothing ("void" lookups). Receivers may fail SPF after ${VOID_LIMIT}.`, fix: 'Remove mechanisms that point at names with no records.' });

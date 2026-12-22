@@ -1,5 +1,5 @@
 # Writes site/index.html and site/404.html. Run: python3 scripts/page.py site
-import json, html, sys, subprocess, os
+import json, html, sys, subprocess, os, hashlib, base64, re
 sys.path.insert(0, __import__('os').path.dirname(__file__))
 import art
 
@@ -11,6 +11,24 @@ TITLE = "Signet: free SPF, DKIM and DMARC checker, scored out of 100"
 DESC = "Free SPF, DKIM and DMARC checker that runs in your browser. It counts SPF lookups, finds DKIM keys, explains your DMARC policy, checks MTA-STS, TLS-RPT and BIMI, and gives the exact DNS records to reach 100."
 UPDATED = "2026-12-22"
 WIKI = "https://github.com/ry-ops/signet/wiki"
+# The one inline script: applies the saved theme and motion setting before first paint.
+THEME_JS = 'try{var t=localStorage.getItem("theme");if(t)document.documentElement.dataset.theme=t;if(localStorage.getItem("motion")==="off")document.documentElement.classList.add("still")}catch(e){}document.documentElement.classList.add("js")'
+
+def csp():
+    """Content Security Policy for the page. GitHub Pages can't send headers, so it goes in a meta tag.
+    Scripts: our own files plus the theme script above, by hash. Connections: the two public DNS
+    resolvers, the helper Worker from config.js, and GitHub's API for the star count."""
+    cfg = open(os.path.join(os.path.dirname(__file__), "..", "site", "js", "config.js"), encoding="utf-8").read()
+    m = re.search(r"workerUrl:\s*'([^']*)'", cfg)
+    worker = m.group(1).rstrip("/") if m and m.group(1) else ""
+    digest = base64.b64encode(hashlib.sha256(THEME_JS.encode()).digest()).decode()
+    connect = " ".join(x for x in ["https://cloudflare-dns.com", "https://dns.google", worker, "https://api.github.com"] if x)
+    return ("default-src 'none'; "
+            f"script-src 'self' 'sha256-{digest}'; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; "
+            f"connect-src {connect}; "
+            "base-uri 'none'; form-action 'self'")
+
 STAR = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z"/></svg>'
 SUN = ('<svg class="sun ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/>'
        '<path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>')
@@ -119,6 +137,8 @@ def head(title=TITLE, desc=DESC, url=SITE, robots="index, follow, max-image-prev
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{csp()}">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{esc(title)}</title>
 <meta name="description" content="{esc(desc)}">
@@ -149,7 +169,7 @@ def head(title=TITLE, desc=DESC, url=SITE, robots="index, follow, max-image-prev
 <link rel="author" href="{BRAND_URL}">
 <link rel="alternate" type="text/plain" title="llms.txt" href="llms.txt">
 <link rel="preload" href="fonts/schibsted-grotesk-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
-<script>try{{var t=localStorage.getItem("theme");if(t)document.documentElement.dataset.theme=t;if(localStorage.getItem("motion")==="off")document.documentElement.classList.add("still")}}catch(e){{}}document.documentElement.classList.add("js")</script>
+<script>{THEME_JS}</script>
 {ld() if graph else ""}
 <link rel="stylesheet" href="styles.css" data-inline>
 <script src="js/site.js" defer></script>

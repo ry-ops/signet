@@ -14,6 +14,7 @@ const ALLOWED_TYPES = new Set(['TXT', 'MX', 'A', 'AAAA', 'CNAME']);
 const MAX_POLICY_BYTES = 64 * 1024;
 const MAX_SVG_BYTES = 32 * 1024;
 const TIMEOUT_MS = 8000;
+const MAX_LOGO_REDIRECTS = 3;
 
 export function isValidDomain(name) {
   const d = String(name || '').trim().replace(/\.$/, '').toLowerCase();
@@ -25,20 +26,23 @@ function corsHeaders(request, env) {
   const origin = request.headers.get('Origin') || '';
   const allowed = String(env?.ALLOWED_ORIGINS || '*').split(',').map((s) => s.trim()).filter(Boolean);
   const allow = allowed.includes('*') ? '*' : allowed.includes(origin) ? origin : allowed[0] || 'null';
-  return { 'Access-Control-Allow-Origin': allow, 'Access-Control-Allow-Methods': 'GET, OPTIONS', 'Access-Control-Max-Age': '86400', Vary: 'Origin' };
+  return { 'Access-Control-Allow-Origin': allow, 'Access-Control-Allow-Methods': 'GET, OPTIONS', 'Access-Control-Max-Age': '86400', Vary: 'Origin', 'X-Content-Type-Options': 'nosniff' };
 }
 
 function json(body, status, cors) {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...cors } });
 }
 
-async function readLimited(res, max) {
+async function readLimited(res, max, signal) {
   const reader = res.body?.getReader();
   if (!reader) return { text: '', truncated: false };
+  const stop = () => reader.cancel().catch(() => {});
+  signal?.addEventListener('abort', stop);
   const chunks = [];
   let size = 0;
   for (;;) {
     const { done, value } = await reader.read();
+    if (signal?.aborted) { const e = new Error('Timed out.'); e.name = 'AbortError'; throw e; }
     if (done) break;
     size += value.byteLength;
     if (size > max) { await reader.cancel(); return { text: null, truncated: true }; }
@@ -49,20 +53,42 @@ async function readLimited(res, max) {
   return { text: new TextDecoder().decode(all), truncated: false };
 }
 
-async function timedFetch(url, init = {}, fetchImpl = fetch) {
+// One deadline for the whole exchange, body included: a server that sends headers quickly and
+// then trickles the body is cut off at TIMEOUT_MS too.
+async function withDeadline(fetchImpl, work) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), TIMEOUT_MS);
-  try { return await fetchImpl(url, { ...init, signal: ctrl.signal }); } finally { clearTimeout(t); }
+  try { return await work((url, init = {}) => fetchImpl(url, { ...init, signal: ctrl.signal }), ctrl.signal); } finally { clearTimeout(t); }
+}
+
+/** Decode a DNS presentation-format TXT string: \" and \\ escapes and \DDD decimal bytes. */
+export function unescapeTxt(s) {
+  return s.replace(/\\(\d{3}|.)/g, (_, g) => (g.length === 3 ? String.fromCharCode(Number(g)) : g));
+}
+
+/**
+ * Is this a URL the Worker may fetch for a BIMI logo? https only, on a DNS name (no IP
+ * literals, no localhost), on the default port, with no user:password part.
+ */
+export function isFetchableLogoUrl(raw) {
+  let u;
+  try { u = new URL(raw); } catch { return false; }
+  if (u.protocol !== 'https:' || u.port || u.username || u.password) return false;
+  const host = u.hostname.toLowerCase();
+  if (host.startsWith('[') || /^[\d.]+$/.test(host) || /^0x/i.test(host.split('.')[0])) return false;
+  return isValidDomain(host) && !/(^|\.)(localhost|local|internal|arpa)$/.test(host);
 }
 
 export async function dohTxt(name, fetchImpl = fetch) {
-  const res = await timedFetch(`${DOH}?name=${encodeURIComponent(name)}&type=TXT`, { headers: { accept: 'application/dns-json' } }, fetchImpl);
-  if (!res.ok) throw new Error(`DNS answered HTTP ${res.status}`);
-  const j = await res.json();
+  const j = await withDeadline(fetchImpl, async (f) => {
+    const res = await f(`${DOH}?name=${encodeURIComponent(name)}&type=TXT`, { headers: { accept: 'application/dns-json' } });
+    if (!res.ok) throw new Error(`DNS answered HTTP ${res.status}`);
+    return res.json();
+  });
   return (j.Answer || []).filter((a) => a.type === 16).map((a) => {
     const s = String(a.data);
     const parts = s.match(/"((?:[^"\\]|\\.)*)"/g);
-    return parts ? parts.map((p) => p.slice(1, -1).replace(/\\(.)/g, '$1')).join('') : s;
+    return parts ? parts.map((p) => unescapeTxt(p.slice(1, -1))).join('') : s;
   });
 }
 
@@ -85,13 +111,18 @@ export function parseMtaStsPolicy(text) {
 
 export async function mtaSts(domain, fetchImpl = fetch) {
   const url = `https://mta-sts.${domain}/.well-known/mta-sts.txt`;
-  let res;
-  try { res = await timedFetch(url, { redirect: 'manual', headers: { 'user-agent': 'Signet (+https://github.com/ry-ops/signet)' } }, fetchImpl); }
-  catch (e) { return { url, ok: false, error: e.name === 'AbortError' ? 'Timed out.' : 'Could not connect over HTTPS (DNS, TLS certificate or network error).' }; }
-  if (res.status >= 300 && res.status < 400) return { url, ok: false, status: res.status, error: 'The policy URL redirects. RFC 8461 says senders must not follow redirects.' };
-  if (res.status !== 200) return { url, ok: false, status: res.status, error: `HTTP ${res.status}.` };
+  let res; let body;
+  try {
+    const early = await withDeadline(fetchImpl, async (f, signal) => {
+      res = await f(url, { redirect: 'manual', headers: { 'user-agent': 'Signet (+https://github.com/ry-ops/signet)' } });
+      if (res.status >= 300 && res.status < 400) return { url, ok: false, status: res.status, error: 'The policy URL redirects. RFC 8461 says senders must not follow redirects.' };
+      if (res.status !== 200) return { url, ok: false, status: res.status, error: `HTTP ${res.status}.` };
+      body = await readLimited(res, MAX_POLICY_BYTES, signal);
+      return null;
+    });
+    if (early) return early;
+  } catch (e) { return { url, ok: false, error: e.name === 'AbortError' ? 'Timed out.' : 'Could not connect over HTTPS (DNS, TLS certificate or network error).' }; }
   const ct = res.headers.get('content-type') || '';
-  const body = await readLimited(res, MAX_POLICY_BYTES);
   if (body.truncated) return { url, ok: false, error: 'Policy file is larger than 64 KB.' };
   const policy = parseMtaStsPolicy(body.text);
   const warnings = [];
@@ -133,16 +164,36 @@ export async function bimi(domain, selector, fetchImpl = fetch) {
   if (!rec) return { ok: false, error: 'No BIMI record.' };
   const logo = (rec.match(/l=([^;]*)/i) || [])[1]?.trim();
   if (!logo) return { ok: false, record: rec, error: 'No logo link (l=).' };
-  let u;
-  try { u = new URL(logo); } catch { return { ok: false, record: rec, error: 'The logo link isn\'t a valid URL.' }; }
-  if (u.protocol !== 'https:') return { ok: false, record: rec, error: 'The logo link must use https.' };
-  let res;
-  try { res = await timedFetch(u.toString(), { redirect: 'follow' }, fetchImpl); }
-  catch { return { ok: false, record: rec, logo, error: 'Could not download the logo.' }; }
-  if (res.status !== 200) return { ok: false, record: rec, logo, error: `Logo download answered HTTP ${res.status}.` };
-  const body = await readLimited(res, MAX_SVG_BYTES);
+  try { new URL(logo); } catch { return { ok: false, record: rec, error: 'The logo link isn\'t a valid URL.' }; }
+  if (!/^https:/i.test(logo)) return { ok: false, record: rec, error: 'The logo link must use https.' };
+  if (!isFetchableLogoUrl(logo)) return { ok: false, record: rec, logo, error: 'The logo link must be an https address on a domain name, without a port or an IP address.' };
+  // Redirects are followed by hand, so every hop gets the same checks as the first URL.
+  let out;
+  try {
+    out = await withDeadline(fetchImpl, async (f, signal) => {
+      let next = logo;
+      for (let hop = 0; hop <= MAX_LOGO_REDIRECTS; hop++) {
+        const res = await f(next, { redirect: 'manual' });
+        if (res.status >= 300 && res.status < 400) {
+          const loc = res.headers.get('location');
+          let to = null;
+          try { to = loc ? new URL(loc, next).toString() : null; } catch { /* bad Location */ }
+          if (!to || !isFetchableLogoUrl(to)) return { error: 'The logo link redirects somewhere Signet won\'t follow.' };
+          next = to; continue;
+        }
+        if (res.status !== 200) return { error: `Logo download answered HTTP ${res.status}.` };
+        const ct = (res.headers.get('content-type') || '').toLowerCase();
+        return { ct, body: await readLimited(res, MAX_SVG_BYTES, signal) };
+      }
+      return { error: `The logo link redirects more than ${MAX_LOGO_REDIRECTS} times.` };
+    });
+  } catch { return { ok: false, record: rec, logo, error: 'Could not download the logo.' }; }
+  if (out.error) return { ok: false, record: rec, logo, error: out.error };
+  const body = out.body;
   if (body.truncated) return { ok: false, record: rec, logo, error: 'Logo is larger than 32 KB (the BIMI limit).' };
+  if (!/<svg[\s>]/i.test(body.text)) return { ok: false, record: rec, logo, error: 'The logo isn\'t an SVG file.' };
   const checks = checkSvg(body.text);
+  checks.push({ ok: out.ct.includes('image/svg+xml'), text: `Served as image/svg+xml${out.ct.includes('image/svg+xml') ? '' : ` (it is served as "${out.ct || 'nothing'}")`}.` });
   return { ok: checks.every((c) => c.ok), record: rec, logo, bytes: new TextEncoder().encode(body.text).byteLength, checks, svg: body.text };
 }
 
@@ -155,22 +206,25 @@ export default {
     const p = url.searchParams;
     try {
       if (url.pathname === '/mta-sts') {
-        const d = String(p.get('domain') || '').toLowerCase().replace(/\.$/, '');
+        const d = String(p.get('domain') || '').trim().toLowerCase().replace(/\.$/, '');
         if (!isValidDomain(d)) return json({ error: 'Give a valid domain.' }, 400, cors);
         return json(await mtaSts(d, fetchImpl), 200, cors);
       }
       if (url.pathname === '/bimi') {
-        const d = String(p.get('domain') || '').toLowerCase().replace(/\.$/, '');
-        const sel = String(p.get('selector') || 'default').toLowerCase();
+        const d = String(p.get('domain') || '').trim().toLowerCase().replace(/\.$/, '');
+        const sel = String(p.get('selector') || 'default').trim().toLowerCase();
         if (!isValidDomain(d) || !/^[a-z0-9_-]{1,63}$/.test(sel)) return json({ error: 'Give a valid domain and selector.' }, 400, cors);
         return json(await bimi(d, sel, fetchImpl), 200, cors);
       }
       if (url.pathname === '/dns') {
-        const name = String(p.get('name') || '').toLowerCase();
-        const type = String(p.get('type') || 'TXT').toUpperCase();
+        const name = String(p.get('name') || '').trim().toLowerCase().replace(/\.$/, '');
+        const type = String(p.get('type') || 'TXT').trim().toUpperCase();
         if (!isValidDomain(name) || !ALLOWED_TYPES.has(type)) return json({ error: 'Give a valid name and one of TXT, MX, A, AAAA, CNAME.' }, 400, cors);
-        const res = await timedFetch(`${DOH}?name=${encodeURIComponent(name)}&type=${type}`, { headers: { accept: 'application/dns-json' } }, fetchImpl);
-        return new Response(await res.text(), { status: res.status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...cors } });
+        const { res, text } = await withDeadline(fetchImpl, async (f) => {
+          const r = await f(`${DOH}?name=${encodeURIComponent(name)}&type=${type}`, { headers: { accept: 'application/dns-json' } });
+          return { res: r, text: await r.text() };
+        });
+        return new Response(text, { status: res.status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...cors } });
       }
       if (url.pathname === '/' || url.pathname === '/health') return json({ ok: true, endpoints: ['/mta-sts', '/bimi', '/dns'] }, 200, cors);
       return json({ error: 'Not found.' }, 404, cors);
