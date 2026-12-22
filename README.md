@@ -4,7 +4,7 @@
 
 **Live site: https://ry-ops.github.io/signet/** · **[Wiki](https://github.com/ry-ops/signet/wiki)** · MIT licensed · free, no sign-up, nothing stored
 
-![Signet's home page: "Can someone send mail as you?" with the domain form and the SPF, DKIM, DMARC drawing](docs/screenshots/desktop-light.png)
+![Animation: example.com is typed and Check pressed; makeResolver sends 48 DNS queries over HTTPS, the seven checks light up, and the score ring fills to 100, grade A](docs/anim/overview.svg)
 
 ---
 
@@ -56,33 +56,13 @@ Type a domain (and optionally your DKIM selector) and press **Check**. Within a 
 - **A card per record** with every finding explained, the record as published, and expandable details (every SPF include expanded into a tree, every DMARC tag explained).
 - **Delivery extras** — MX, TLS-RPT, MTA-STS and BIMI — each with a "How to add it" guide when it's missing.
 
-Here is a real domain at 100 (yes, it's mine):
+Every missing point becomes a numbered step, in an order that won't break real mail. Here is a domain with Microsoft 365 MX records and nothing else, run through `scoreReport()`:
 
-![A Signet report for ry-ops.dev: grade A, 100/100, with SPF, DKIM, DMARC and delivery extras all passing](docs/screenshots/report-sample.png)
-
-And a partly configured domain, showing the path to 100. Steps that can stop real mail (DMARC `reject`) are always last, and flagged in red:
-
-![A Signet report for a partly configured example domain: grade C, 65/100, with six ordered steps to reach 100](docs/screenshots/path-to-100.png)
-
-<details>
-<summary>A domain with nothing set up (0 → 100 in seven steps)</summary>
-
-![A Signet report for an unconfigured example domain: grade F, 0/100, with seven steps from SPF through DMARC reject](docs/screenshots/path-from-zero.png)
-
-</details>
-
-Both examples above use made-up records for `example.org` and `example.net`; the `ry-ops.dev` report is live DNS.
+![Animation: seven steps from scoreReport() tick off one by one, SPF +25, DKIM +25, DMARC +25, TLS-RPT +5, MTA-STS +5, then quarantine +10 and reject +5 flagged as able to stop real mail, while the score climbs from 0 to 100](docs/anim/path-to-100.svg)
 
 The page also explains the three records, the SPF 10-lookup limit, DMARC policies and how the score adds up, with animated drawings (they respect *reduce motion* and have a Pause control), and works in light and dark mode and on phones.
 
-<details>
-<summary>Dark mode and phone screenshots</summary>
-
-![Signet's home page in dark mode](docs/screenshots/desktop-dark.png)
-
-![Signet on a phone-width screen](docs/screenshots/phone.png)
-
-</details>
+> **About the animations in this README.** They show what happens behind the page, not the page itself. Each one is drawn by [`scripts/readme-art.mjs`](scripts/readme-art.mjs) from a **real run of Signet's own code** against a made-up zone (`example.com`, `*.example`): the queries, lookup counts, DER bytes, steps and test counts are what the functions actually returned. A test fails if they drift from the code. With *reduce motion* on, each shows its final frame.
 
 ## How to use it
 
@@ -97,6 +77,8 @@ The page also explains the three records, the SPF 10-lookup limit, DMARC policie
 
 ### SPF — who may send ([RFC 7208](https://www.rfc-editor.org/rfc/rfc7208))
 
+![Animation: checkSpf expands every include of a fake SPF record into a tree, counting each DNS lookup; the counter passes the limit of 10 at the eleventh lookup and the result is a permerror](docs/anim/spf.svg)
+
 - Finds the `v=spf1` TXT record and flags **more than one** (receivers treat that as an error).
 - **Walks every `include` and `redirect`**, recursively, into a tree you can expand on the page, and detects **loops** and includes that point at names with no SPF record (which make the whole check fail).
 - **Counts DNS lookups** (`include`, `a`, `mx`, `ptr`, `exists`, `redirect`) against the **limit of 10**, and **"void" lookups** (names that return nothing) against the **limit of 2**. Going over either makes receivers return a permanent error, so SPF fails for *every* message — including real ones. This is the most common silent SPF failure, because each new service you sign up for adds an include, and includes pull in more includes.
@@ -105,12 +87,16 @@ The page also explains the three records, the SPF 10-lookup limit, DMARC policie
 
 ### DKIM — the signature ([RFC 6376](https://www.rfc-editor.org/rfc/rfc6376))
 
+![Animation: checkDkim tries 40 common selectors six at a time and finds selector1; rsaKeyBits walks the key's DER structure (SEQUENCE, BIT STRING, INTEGER) and reads 2048 bits](docs/anim/dkim.svg)
+
 - Looks up `<selector>._domainkey.<domain>` for **every selector you typed plus 40 common ones** used by the big providers (Google, Microsoft 365, Proton, Fastmail, Zoho, Mailchimp/Mandrill, SendGrid, HubSpot and more), a few at a time. CNAME-hosted keys are followed and shown.
 - **Reads the key size from the key itself**: the base64 `p=` value is decoded and its DER/ASN.1 structure parsed to get the RSA modulus length. Under 1024 bits fails (receivers reject it); under 2048 is flagged as weak. Ed25519 keys are recognised.
 - Flags **revoked keys** (empty `p=`) and keys left in **testing mode** (`t=y`), which some receivers treat as unsigned.
 - Says plainly when "not found" may only mean "not guessed".
 
 ### DMARC — the policy ([RFC 7489](https://www.rfc-editor.org/rfc/rfc7489))
+
+![Animation: a forged message that fails SPF and DKIM reaches a receiver under p=none (delivered), p=quarantine (spam) and p=reject (refused); then checkDmarc confirms the external report address has published permission](docs/anim/dmarc.svg)
 
 - Reads `_dmarc.<domain>`, and if there is none, the record of the **organisational domain** (so `mail.example.com` correctly inherits `example.com`'s policy).
 - Explains the **policy** (`p=none` monitors only, `quarantine` sends failures to spam, `reject` refuses them), the **subdomain policy** (`sp=`, flagged when weaker than `p=`), **`pct=`** (applying the policy to only part of failing mail), alignment (`adkim`, `aspf`) and every other tag.
@@ -182,9 +168,11 @@ A few rules keep it fair:
 
 The flow above is also drawn on the page, with every box labelled by the real function name and how many tests call it:
 
-![The "How it works" section: a drawing of makeResolver, the seven checks, scoreReport and extrasGuide, each with its test count](docs/screenshots/drawings.png)
+![Animation: example.com flows into makeResolver, fans out to the seven checks running at once, and joins in scoreReport and extrasGuide; each box shows how many tests cover it, 67 in all](docs/anim/under-the-hood.svg)
 
 ### The helper Worker
+
+![Animation: the browser is blocked by CORS when it asks mta-sts.example.com for its policy; the helper Worker fetches it with redirect manual and returns the parsed policy; a policy URL that redirects is refused, as RFC 8461 requires](docs/anim/helper.svg)
 
 A page on `github.io` can't read files from other sites unless they send CORS headers, and MTA-STS policy files and BIMI logos almost never do. [`worker/`](worker/) is a small Cloudflare Worker that fills that gap:
 
@@ -231,11 +219,13 @@ The full reasoning is in [ADR-001](docs/adr/ADR-001-browser-first.md). In short:
 
 ## Tests
 
+![Animation: npm test runs eight test files; each test lights a square as it passes, until every test has passed](docs/anim/tests.svg)
+
 ```sh
 npm test        # node --test, no dependencies to install
 ```
 
-**67 tests in 8 files** cover every exported function — all 38 of them. The checks run against a fake DNS zone ([`test/zone.mjs`](test/zone.mjs)), so tests are fast, offline and exact about edge cases: lookup counting, void lookups, include loops, RSA key sizes, revoked and testing keys, DMARC inheritance and report permissions, null MX, the score and the order of steps, and the Worker's redirect and size limits.
+**70 tests in 9 files** cover every exported function — all 38 of them — and keep the README animations in step with the code. The checks run against a fake DNS zone ([`test/zone.mjs`](test/zone.mjs)), so tests are fast, offline and exact about edge cases: lookup counting, void lookups, include loops, RSA key sizes, revoked and testing keys, DMARC inheritance and report permissions, null MX, the score and the order of steps, and the Worker's redirect and size limits.
 
 The page shows the number of tests per function, worked out by [`scripts/testcounts.mjs`](scripts/testcounts.mjs) (run it on its own for the full list). Two guard tests keep that honest: `npm test` **fails if the page's counts are out of date**, and **fails if any exported function has no test**.
 
@@ -273,10 +263,10 @@ site/                  the static site (scripts/build.mjs turns it into what Pag
   js/config.js         name, repo and helper Worker URL
   llms.txt             a short description for AI tools; llms-full.txt has everything on one page
 worker/                helper Cloudflare Worker (MTA-STS file, BIMI logo, DNS fallback); one-click deploy
-scripts/               page generator, drawings, build, test counter, social card source
+scripts/               page generator, drawings, README animations, build, test counter, social card source
 test/                  node --test suites and the fake DNS zone
 docs/adr/              decisions (ADR-001: browser-first)
-docs/screenshots/      the images in this README
+docs/anim/             the animated SVGs in this README (made by scripts/readme-art.mjs)
 docs/social-preview.png the repo's social preview image
 ```
 
