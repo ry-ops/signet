@@ -534,7 +534,7 @@ html.still .packet{display:none!important}
 .art .fnode .dom{fill:var(--clay);stroke:none}
 .art .fnode .rep{fill:var(--ok-wash);stroke:var(--ok)}
 .art .tcount{fill:var(--ok);font-family:var(--mono);font-size:12px;font-weight:600}
-.art .fwire{fill:none;stroke:var(--clay2);stroke-width:1.3;stroke-dasharray:3 5}
+.art .fwire{fill:none;stroke:var(--stone);stroke-width:2;stroke-linecap:round;stroke-dasharray:5 4}
 @media (prefers-reduced-motion:no-preference){
   .art .fnode{animation:fnode 12s linear infinite both;animation-delay:calc(var(--i)*.35s)}
   .art .tcount{animation:tcount 12s linear infinite both;animation-delay:calc(var(--i)*.35s)}

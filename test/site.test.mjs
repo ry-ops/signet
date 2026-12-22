@@ -129,3 +129,16 @@ test('the page has a Content Security Policy whose script hash matches its inlin
     assert.ok(csp.includes(`'sha256-${hash}'`), `${p}: inline script hash not in CSP`);
   }
 });
+
+test('the How it works wires stay visible: at least 3:1 against the background in both themes', () => {
+  const rule = (css.match(/\.art \.fwire\{([^}]*)\}/) || [])[1] || '';
+  const v = (rule.match(/stroke:var\(--([\w-]+)\)/) || [])[1];
+  assert.ok(v, 'fwire stroke must be a colour variable');
+  const pair = (name) => css.match(new RegExp(`--${name}:light-dark\\((#[0-9a-f]{6}),(#[0-9a-f]{6})\\)`, 'i')).slice(1);
+  const lum = (hex) => { const c = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  const [fl, fd] = pair(v); const [bl, bd] = pair('bg');
+  assert.ok(ratio(fl, bl) >= 3, `light: ${ratio(fl, bl).toFixed(2)}:1`);
+  assert.ok(ratio(fd, bd) >= 3, `dark: ${ratio(fd, bd).toFixed(2)}:1`);
+  assert.match(rule, /stroke-width:(1\.[5-9]|[2-9])/);
+});
