@@ -204,23 +204,31 @@ export function scoreReport({ domain, spf, dkim, dmarc, mx = { hosts: [] }, sts 
   // (the chained records are rebuilt below, once the steps are in order)
 
   // ---- Delivery extras: 10 ------------------------------------------------------------------
+  // TLS-RPT comes first: it is one record, and its reports are how you know MTA-STS is safe to enforce.
   {
     const id = stsId();
     const mxLines = (mx.hosts || []).map((h) => `mx: ${h.host}`).join('\n') || 'mx: mail.' + domain;
-    add({ id: 'mta-sts', area: 'Extras', order: 40, max: 5, earned: noMail || (sts.record && sts.id) ? 5 : 0,
+    add({ id: 'tls-rpt', area: 'Extras', order: 40, max: 5, earned: noMail || tls.record ? 5 : 0,
+      title: 'Add TLS-RPT',
+      why: 'TLS-RPT sends you a daily report when other servers can\'t deliver to you securely. You need it to switch MTA-STS to enforce safely.',
+      records: [rec(`_smtp._tls.${domain}`, 'TXT', `v=TLSRPTv1; rua=mailto:tls-reports@${orgDomain(domain)}`,
+        'Use a mailbox someone reads, or a TLS report service\'s address. Reports arrive once a day as JSON attachments, and only from servers that had something to report.')] });
+    add({ id: 'mta-sts', area: 'Extras', order: 41, max: 5, earned: noMail || (sts.record && sts.id) ? 5 : 0,
       title: 'Add MTA-STS',
       why: 'MTA-STS makes other servers insist on encrypted delivery to you, so mail can\'t be read or redirected on the way.',
       effort: 'some work', risk: 'safe',
-      riskNote: 'Start in mode: testing. Switch to mode: enforce (and change the id) once TLS reports show no failures.',
+      riskNote: 'Start in mode: testing. Nothing is refused in testing mode; failures only show up in your TLS reports.',
       records: [
-        rec(`_mta-sts.${domain}`, 'TXT', `v=STSv1; id=${id}`, 'Change the id every time you change the policy file.'),
         rec(`https://mta-sts.${domain}/.well-known/mta-sts.txt`, 'FILE', `version: STSv1\nmode: testing\n${mxLines}\nmax_age: 604800`,
-          'Serve this file over HTTPS at mta-sts.' + domain + ' with a valid certificate. A static host such as GitHub Pages or Cloudflare Pages works.'),
+          'The mx lines are your current MX hosts. Update them, and the id below, whenever your MX records change.'),
+        rec(`_mta-sts.${domain}`, 'TXT', `v=STSv1; id=${id}`, 'Change the id every time you change the policy file, or senders keep the old one.'),
+      ],
+      steps: [
+        `Set up mta-sts.${domain} on any static web host with HTTPS, such as GitHub Pages or Cloudflare Pages, and add the DNS record (usually a CNAME) that host asks for.`,
+        'Serve the policy file below at /.well-known/mta-sts.txt as plain text, with a valid certificate for that name.',
+        'Publish the _mta-sts TXT record. It tells senders a policy exists; this step\'s points come from that record.',
+        'Once a couple of weeks of TLS reports show no failures, change mode: testing to mode: enforce, raise max_age (86400 to 31557600 is usual), and change the id.',
       ] });
-    add({ id: 'tls-rpt', area: 'Extras', order: 41, max: 5, earned: noMail || tls.record ? 5 : 0,
-      title: 'Add TLS-RPT',
-      why: 'TLS-RPT sends you a daily report when other servers can\'t deliver to you securely. You need it to switch MTA-STS to enforce safely.',
-      records: [rec(`_smtp._tls.${domain}`, 'TXT', `v=TLSRPTv1; rua=mailto:tls-reports@${orgDomain(domain)}`)] });
   }
 
   const score = items.reduce((n, i) => n + (i.done ? i.max : 0), 0);
@@ -248,4 +256,52 @@ export function scoreReport({ domain, spf, dkim, dmarc, mx = { hosts: [] }, sts 
     st.records = [rec(host[st.chain], 'TXT', cur[st.chain], note)];
   }
   return { score, letter, items, steps, unchecked, max: items.reduce((n, i) => n + i.max, 0) };
+}
+
+/** What BIMI needs from DMARC before receivers will show a logo. Returns the problems, empty when ready. */
+export function bimiBlockers(dmarc) {
+  const t = dmarc?.tags || {};
+  const p = (dmarc?.policy || '').toLowerCase();
+  const out = [];
+  if (!dmarc?.record) out.push('Publish a DMARC record first.');
+  else {
+    if (p !== 'quarantine' && p !== 'reject') out.push(`DMARC must be at p=quarantine or p=reject (it is p=${p || 'none'}).`);
+    if (t.pct !== undefined && +t.pct !== 100) out.push(`DMARC must apply to all mail: remove pct=${t.pct}.`);
+    if ((t.sp || '').toLowerCase() === 'none') out.push('DMARC sp=none leaves subdomains unprotected; remove it or raise it.');
+  }
+  return out;
+}
+
+/**
+ * How to add each delivery extra, for the report's Delivery extras card.
+ * MTA-STS and TLS-RPT reuse the score's steps, so the card and the path to 100 always agree.
+ * Each guide is null when there is nothing to add.
+ */
+export function extrasGuide({ domain, mx = { hosts: [] }, bimi = {}, dmarc = {}, items = [] }) {
+  const byId = Object.fromEntries(items.map((i) => [i.id, i]));
+  const fromItem = (i) => (!i || i.done ? null : { points: i.max - i.earned, why: i.why, riskNote: i.riskNote, records: i.records, steps: i.steps || [] });
+  const noMail = !!mx.nullMx;
+  let mxGuide = null;
+  if (!noMail && !(mx.hosts || []).length && mx.grade !== 'unknown') {
+    const provider = detectProvider(mx.hosts);
+    mxGuide = { points: 0, why: 'MX records say which servers accept mail for this domain. They don\'t change the score, but without them nobody can reach you.',
+      records: [rec(domain, 'MX', '0 .', 'Only if this domain never receives mail (null MX, RFC 7505). It also lowers what SPF and DMARC need for 100.')],
+      steps: [`Add the MX records ${provider ? provider.name : 'your mail provider'} gives you in its domain setup page, with the priorities it lists.`,
+        'Or, if this domain never receives mail, publish the null MX record below instead.'] };
+  }
+  let bimiGuide = null;
+  if (!noMail && !bimi.record) {
+    const blockers = bimiBlockers(dmarc);
+    bimiGuide = { points: 0, blockers,
+      why: 'BIMI shows your logo next to your mail in inboxes that support it. It doesn\'t change the score: it is branding, built on top of DMARC enforcement.',
+      records: [rec(`default._bimi.${domain}`, 'TXT', `v=BIMI1; l=https://${domain}/bimi/logo.svg; a=`,
+        'Any https:// address works for l=; this path is only an example. Leave a= empty until you have a certificate.')],
+      steps: [
+        'Make a square SVG of your logo in the SVG Tiny Portable/Secure (SVG Tiny PS) profile: no scripts, no external links, a solid background, and a title element. Most design tools need a converter for this.',
+        'Host it over HTTPS at a stable address.',
+        'Publish the BIMI record with that address in l=.',
+        'Gmail and Apple Mail only show the logo with a Verified Mark Certificate (VMC) or Common Mark Certificate (CMC) from a certificate authority. Put the certificate\'s https:// address in a= once you have one. Some other inboxes show the logo without one.',
+      ] };
+  }
+  return { mx: mxGuide, tls: noMail ? null : fromItem(byId['tls-rpt']), sts: noMail ? null : fromItem(byId['mta-sts']), bimi: bimiGuide };
 }
