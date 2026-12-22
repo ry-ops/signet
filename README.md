@@ -235,7 +235,7 @@ The full reasoning is in [ADR-001](docs/adr/ADR-001-browser-first.md). In short:
 npm test        # node --test, no dependencies to install
 ```
 
-**66 tests in 8 files** cover every exported function — all 37 of them. The checks run against a fake DNS zone ([`test/zone.mjs`](test/zone.mjs)), so tests are fast, offline and exact about edge cases: lookup counting, void lookups, include loops, RSA key sizes, revoked and testing keys, DMARC inheritance and report permissions, null MX, the score and the order of steps, and the Worker's redirect and size limits.
+**67 tests in 8 files** cover every exported function — all 38 of them. The checks run against a fake DNS zone ([`test/zone.mjs`](test/zone.mjs)), so tests are fast, offline and exact about edge cases: lookup counting, void lookups, include loops, RSA key sizes, revoked and testing keys, DMARC inheritance and report permissions, null MX, the score and the order of steps, and the Worker's redirect and size limits.
 
 The page shows the number of tests per function, worked out by [`scripts/testcounts.mjs`](scripts/testcounts.mjs) (run it on its own for the full list). Two guard tests keep that honest: `npm test` **fails if the page's counts are out of date**, and **fails if any exported function has no test**.
 

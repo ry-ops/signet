@@ -99,6 +99,18 @@ export async function mtaSts(domain, fetchImpl = fetch) {
   return { url, ok: policy.errors.length === 0, status: 200, policy, warnings, text: body.text };
 }
 
+// Linear scan of the root <svg> tag's attribute names (no backtracking regex:
+// the logo is untrusted input).
+export function rootHasXY(svg) {
+  const start = svg.search(/<svg[\s>]/i);
+  if (start < 0) return false;
+  const end = svg.indexOf('>', start);
+  const tag = svg.slice(start + 4, end < 0 ? svg.length : end).replace(/"[^"]*"|'[^']*'/g, ' "" ');
+  const tokens = tag.replace(/=/g, ' = ').split(/\s+/);
+  for (let i = 0; i < tokens.length - 1; i++) if (/^[xy]$/i.test(tokens[i]) && tokens[i + 1] === '=') return true;
+  return false;
+}
+
 export function checkSvg(svg) {
   const checks = [];
   const add = (ok, text) => checks.push({ ok, text });
@@ -107,7 +119,7 @@ export function checkSvg(svg) {
   add(/version\s*=\s*["']1\.2["']/i.test(svg), 'Declares version="1.2".');
   add(/<title[\s>]/i.test(svg), 'Has a <title> element.');
   add(!/<script[\s>]/i.test(svg), 'Contains no scripts.');
-  add(!/\s(x|y)\s*=\s*["'][^"']*["']/i.test(svg.match(/<svg[^>]*>/i)?.[0] || ''), 'Root <svg> has no x= or y= attributes.');
+  add(!rootHasXY(svg), 'Root <svg> has no x= or y= attributes.');
   add(!/(xlink:)?href\s*=\s*["']https?:/i.test(svg), 'Links to no outside files.');
   const vb = (svg.match(/viewBox\s*=\s*["']([^"']+)["']/i) || [])[1];
   if (vb) { const [, , w, h] = vb.trim().split(/[\s,]+/).map(Number); add(w > 0 && Math.abs(w - h) < 0.01, 'Square viewBox.'); }

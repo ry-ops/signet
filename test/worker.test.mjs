@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import worker, { parseMtaStsPolicy, checkSvg, isValidDomain, dohTxt, mtaSts, bimi } from '../worker/src/index.js';
+import worker, { parseMtaStsPolicy, checkSvg, isValidDomain, dohTxt, mtaSts, bimi, rootHasXY } from '../worker/src/index.js';
 
 const res = (status, body, headers = {}) => new Response(body, { status, headers });
 
@@ -73,4 +73,16 @@ test('bimi refuses a missing record, a missing logo and http logos', async () =>
   assert.match((await bimi('x.com', 'default', dns(['"v=BIMI1; a="']))).error, /No logo/);
   assert.match((await bimi('x.com', 'default', dns(['"v=BIMI1; l=http://x.com/l.svg"']))).error, /https/);
   assert.match((await bimi('x.com', 'default', dns(['"v=BIMI1; l=not a url"']))).error, /valid URL/);
+});
+
+test('rootHasXY finds x= or y= on the root <svg> only, quickly on hostile input', () => {
+  assert.equal(rootHasXY('<svg x="0" viewBox="0 0 1 1"><title>t</title></svg>'), true);
+  assert.equal(rootHasXY("<svg viewBox='0 0 1 1' y = '2'>"), true);
+  assert.equal(rootHasXY('<svg viewBox="0 0 1 1" data-x="1" title="x = 1"><rect x="1"/></svg>'), false);
+  assert.equal(rootHasXY('<svgfoo x="1">'), false);
+  const hostile = '<svg ' + ' x'.repeat(16000);
+  const t0 = Date.now();
+  assert.equal(rootHasXY(hostile), false);
+  assert.ok(checkSvg(hostile + '>').length > 0);
+  assert.ok(Date.now() - t0 < 200, 'scan should be linear');
 });
