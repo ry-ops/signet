@@ -1,0 +1,37 @@
+<!-- Source of docs/social-preview.png, the GitHub social preview (1280x640).
+     Render it at 1280x640 in a browser and screenshot it, then upload it in the repo's Settings > Social preview. -->
+<!doctype html><html><head><meta charset="utf-8"><style>
+@font-face{font-family:"Schibsted Grotesk";src:url(../site/fonts/schibsted-grotesk-latin-wght-normal.woff2) format("woff2");font-weight:400 900}
+@font-face{font-family:"JetBrains Mono";src:url(../site/fonts/jetbrains-mono-latin-wght-normal.woff2) format("woff2");font-weight:100 800}
+@font-face{font-family:"Source Serif 4";src:url(../site/fonts/source-serif-4-latin-wght-normal.woff2) format("woff2");font-weight:200 900}
+*{margin:0;box-sizing:border-box}
+html,body{width:1280px;height:640px;overflow:hidden}
+body{background:#f2f0e9;color:#161514;font-family:"Schibsted Grotesk";position:relative}
+.bar{position:absolute;inset:0 0 auto 0;height:10px;background:#d9442a}
+.brand{position:absolute;left:80px;top:62px;display:flex;align-items:center;gap:16px;font-size:28px;font-weight:650}
+.brand svg{width:44px;height:48px}.brand span{color:#5f5d57;font-weight:400}
+h1{position:absolute;left:80px;top:150px;font-size:84px;line-height:.98;font-weight:750;letter-spacing:-3px;width:780px}
+h1 em{font-style:normal;color:#d9442a}
+p{position:absolute;left:80px;top:336px;width:790px;font-family:"Source Serif 4";font-size:27px;line-height:1.34;color:#3d3c39}
+.chips{position:absolute;left:80px;top:462px;display:flex;gap:10px}
+.chip{display:inline-flex;align-items:center;gap:10px;background:#161514;color:#f2f0e9;border-radius:999px;padding:9px 17px 9px 10px;font:700 19px "JetBrains Mono"}
+.chip i{width:22px;height:22px;border-radius:50%;background:#3f6b4a;position:relative}
+.chip i:after{content:"";position:absolute;left:7.5px;top:4px;width:6px;height:11px;border:solid #f2f0e9;border-width:0 3px 3px 0;transform:rotate(45deg)}
+.ring{position:absolute;right:86px;top:118px;width:300px;text-align:center}
+.ring svg{width:300px;height:300px}
+.ring .lbl{font:600 22px "JetBrains Mono";color:#5f5d57;margin-top:6px}
+.foot{position:absolute;left:80px;right:80px;bottom:44px;border-top:2px solid #d8d4c9;padding-top:20px;display:flex;justify-content:space-between;font:500 22px "JetBrains Mono";color:#5f5d57}
+.foot b{color:#161514;font-weight:700}
+</style></head><body>
+<div class="bar"></div>
+<div class="brand"><svg viewBox="0 0 164 181"><path fill="#161514" d="M163.493,180.469 L115.321,123.885 C137.657,113.618 153.212,91.047 153.212,64.898 C153.212,29.114 124.1,0 88.315,0 L69.534,0 L43.993,0 L19.801,0 C19.757,0.156 19.707,0.308 19.664,0.463 L0,70.088 L22.217,70.088 L15.127,180.469 L71.548,66.602 L50.893,66.602 L61.189,29.787 L88.315,29.787 C107.675,29.787 123.427,45.538 123.427,64.898 C123.427,84.257 107.675,100.007 88.315,100.007 L61.993,100.007 L48.993,129.794 L76.352,129.794 L119.493,180.469Z"/></svg>ry-ops <span>/ Signet</span></div>
+<h1>Can someone send mail <em>as you?</em></h1>
+<p>A free email-security checker that runs in your browser. Scored out of 100, with the exact DNS records to fix every gap.</p>
+<div class="chips"><span class="chip"><i></i>SPF</span><span class="chip"><i></i>DKIM</span><span class="chip"><i></i>DMARC</span><span class="chip"><i></i>MTA-STS</span><span class="chip"><i></i>TLS-RPT</span><span class="chip"><i></i>BIMI</span></div>
+<div class="ring"><svg viewBox="0 0 300 300">
+<circle cx="150" cy="150" r="118" fill="none" stroke="#d8d4c9" stroke-width="22"/>
+<circle cx="150" cy="150" r="118" fill="none" stroke="#3f6b4a" stroke-width="22" stroke-linecap="round" stroke-dasharray="741.4" stroke-dashoffset="0" transform="rotate(-90 150 150)"/>
+<text x="150" y="152" text-anchor="middle" dominant-baseline="middle" font-family="Schibsted Grotesk" font-weight="800" font-size="132" fill="#161514">A</text>
+</svg><div class="lbl">score 100 / 100</div></div>
+<div class="foot"><span><b>github.com/ry-ops/signet</b></span><span>no sign-up · nothing stored · MIT</span></div>
+</body></html>

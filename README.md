@@ -1,8 +1,8 @@
 # Signet
 
-**Can someone send mail as you? Signet checks a domain's SPF, DKIM and DMARC records — plus MX, MTA-STS, TLS-RPT and BIMI — in your browser, scores them out of 100, and gives you the exact DNS records to paste to reach 100.**
+**Can someone send mail as you? Signet is a free SPF, DKIM and DMARC checker that runs in your browser. It also checks MX, MTA-STS, TLS-RPT and BIMI, scores your domain out of 100, and gives you the exact DNS records to paste to reach 100.**
 
-**Live site: https://ry-ops.github.io/signet/** · **[Wiki](https://github.com/ry-ops/signet/wiki)** · MIT licensed · no sign-up, no backend, nothing stored
+**Live site: https://ry-ops.github.io/signet/** · **[Wiki](https://github.com/ry-ops/signet/wiki)** · MIT licensed · free, no sign-up, nothing stored
 
 ![Signet's home page: "Can someone send mail as you?" with the domain form and the SPF, DKIM, DMARC drawing](docs/screenshots/desktop-light.png)
 
@@ -22,6 +22,7 @@
 - [Tests](#tests)
 - [Run it, change it, deploy it](#run-it-change-it-deploy-it)
 - [Repository layout](#repository-layout)
+- [FAQ](#faq)
 - [Support](#support)
 
 For longer guides — reaching 100 safely, each record in depth, troubleshooting, architecture and contributing — see the **[wiki](https://github.com/ry-ops/signet/wiki)**.
@@ -44,7 +45,7 @@ Most checkers either dump raw records at you or grade you without saying what to
 
 1. **Explain in plain words** what each record does and what is wrong with yours.
 2. **Hand you the fix**: the exact record to publish, built from what it found on *your* domain, in a safe order.
-3. **Run entirely in your browser**, so the domains you look up never touch a server of mine.
+3. **Run in your browser**, against public DNS, with no database, accounts or logs. (Two files browsers can't fetch go through a small helper that stores nothing; see [Privacy](#privacy).)
 
 ## What it does
 
@@ -183,7 +184,7 @@ The flow above is also drawn on the page, with every box labelled by the real fu
 
 ![The "How it works" section: a drawing of makeResolver, the seven checks, scoreReport and extrasGuide, each with its test count](docs/screenshots/drawings.png)
 
-### The optional Worker
+### The helper Worker
 
 A page on `github.io` can't read files from other sites unless they send CORS headers, and MTA-STS policy files and BIMI logos almost never do. [`worker/`](worker/) is a small Cloudflare Worker that fills that gap:
 
@@ -192,8 +193,15 @@ A page on `github.io` can't read files from other sites unless they send CORS he
 | `GET /mta-sts?domain=…` | Fetches and parses the MTA-STS policy file — refusing redirects, as RFC 8461 requires, capped at 64 KB |
 | `GET /bimi?domain=…` | Looks up the BIMI record itself, downloads the SVG (32 KB cap) and checks the SVG Tiny PS rules |
 | `GET /dns?name=…&type=…` | DNS JSON fallback for browsers that block both public resolvers |
+| `GET /health` | Lists the endpoints |
 
-It stores nothing, has no bindings, only fetches URLs it builds itself from a validated domain name (so it can't be used as an open proxy), and limits browser callers with `ALLOWED_ORIGINS`. The site works fully without it; those two file checks then say they need it. Deploy steps: [worker/README.md](worker/README.md).
+Signet's own copy runs at **https://signet-api.ry-ops.dev** and only answers browsers on the github.io site. It stores nothing (no KV, D1 or R2, logs off), only fetches URLs it builds itself from a validated domain name (so it can't be used as an open proxy), and limits browser callers with `ALLOWED_ORIGINS`. Everything else on the page works without it.
+
+**Run your own** — for a fork, or just to have one — in one click:
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/ry-ops/signet/tree/main/worker)
+
+It asks for `ALLOWED_ORIGINS` (your site's origin) during setup. Wrangler steps and details: [worker/README.md](worker/README.md).
 
 ## Why it's built this way
 
@@ -209,14 +217,15 @@ The full reasoning is in [ADR-001](docs/adr/ADR-001-browser-first.md). In short:
 ## What it can't check
 
 - **STARTTLS on your mail servers.** That needs a raw SMTP connection on port 25. Browsers can't open raw connections, and Cloudflare Workers block outbound port 25. It would need a small VM somewhere — a separate decision, not taken.
-- **The MTA-STS policy file and BIMI logo** without the optional Worker (CORS; see above).
+- **The MTA-STS policy file and BIMI logo on a copy of the site with no helper Worker** (CORS; see above).
 - **Every DKIM selector.** DNS can't list them; Signet tries 40 common ones plus whatever you type.
 - **Whether mail actually passes.** Signet checks the published records, not a sent message. To see real results, send yourself a message at Gmail or Outlook and look at its headers (`Authentication-Results`), and read your DMARC reports.
 - **Unusual public suffixes.** The organisational-domain lookup for DMARC uses a short heuristic, not the full Public Suffix List; `example.com` and `example.co.uk` work, rare suffixes may not.
 
 ## Privacy
 
-- Lookups go **from your browser to Cloudflare's or Google's public DNS** (and to the Worker only if one is configured). They never reach a server of mine.
+- DNS lookups go **from your browser to Cloudflare's or Google's public DNS**.
+- When a domain publishes MTA-STS or BIMI, the page asks the [helper Worker](#the-helper-worker) to fetch the policy file or logo, sending it **only the domain name**. The helper is also the last DNS fallback if both public resolvers fail. It has no storage and its logs are off.
 - **Nothing about your lookups is stored**: no cookies, no analytics, no accounts. Your browser's local storage keeps only your theme and motion settings and a cached GitHub star count.
 - The only other request the page makes is GitHub's public API, for the star count.
 
@@ -243,15 +252,17 @@ node scripts/build.mjs _site      # exactly what GitHub Pages serves (styles inl
 - **Page text and layout** live in [`scripts/page.py`](scripts/page.py), drawings in [`scripts/art.py`](scripts/art.py). Edit those, then regenerate: `python3 scripts/page.py site` (writes `site/index.html` and `site/404.html`).
 - **After adding tests**, run `python3 scripts/page.py site` again so the page's counts match, or `npm test` will remind you.
 - **Social card:** `scripts/og.svg` is the source of `site/og.png` (`rsvg-convert -w 1200 -h 630 scripts/og.svg -o site/og.png`).
-- **Settings** (name, repo, optional Worker URL) are in [`site/js/config.js`](site/js/config.js).
-- **Deploy:** merging to `main` publishes the site through [`.github/workflows/pages.yml`](.github/workflows/pages.yml).
+- **Settings** (name, repo, helper Worker URL) are in [`site/js/config.js`](site/js/config.js).
+- **Deploy the site:** merging to `main` publishes it through [`.github/workflows/pages.yml`](.github/workflows/pages.yml).
+- **Deploy the helper:** the Deploy to Cloudflare button above, or `npx wrangler deploy` in `worker/`.
+- **Social preview:** `scripts/social-preview.html` is the source of [`docs/social-preview.png`](docs/social-preview.png), the image GitHub shows when the repo is shared.
 
 ## Repository layout
 
 ```
 site/                  the static site (scripts/build.mjs turns it into what Pages serves)
   index.html, 404.html generated by scripts/page.py; don't edit by hand
-  js/dns.js            DNS-over-HTTPS client: Cloudflare, then Google, then the optional Worker
+  js/dns.js            DNS-over-HTTPS client: Cloudflare, then Google, then the helper Worker
   js/spf.js            SPF parsing, include/redirect walking, lookup and void-lookup counting
   js/dkim.js           selector scan, DKIM tag parsing, RSA key-size reading from DER
   js/dmarc.js          DMARC parsing, organisational-domain fallback, report-permission checks
@@ -259,14 +270,59 @@ site/                  the static site (scripts/build.mjs turns it into what Pag
   js/score.js          the 100-point score, the ordered steps and the ready-to-paste records
   js/app.js            renders the report
   js/site.js           page behaviour: theme, motion, star count
-  js/config.js         name, repo and optional Worker URL
+  js/config.js         name, repo and helper Worker URL
   llms.txt             a short description for AI tools; llms-full.txt has everything on one page
-worker/                optional Cloudflare Worker (MTA-STS file, BIMI logo, DNS fallback)
+worker/                helper Cloudflare Worker (MTA-STS file, BIMI logo, DNS fallback); one-click deploy
 scripts/               page generator, drawings, build, test counter, social card source
 test/                  node --test suites and the fake DNS zone
 docs/adr/              decisions (ADR-001: browser-first)
 docs/screenshots/      the images in this README
+docs/social-preview.png the repo's social preview image
 ```
+
+## FAQ
+
+### Is Signet free?
+
+Yes. Signet is free, needs no sign-up, and its source code is MIT licensed on GitHub, so you can read exactly what it does or run your own copy.
+
+### What do SPF, DKIM and DMARC each do?
+
+SPF lists the servers allowed to send mail for your domain. DKIM signs each message with a key you publish, so receivers can tell it really came from you and wasn't changed. DMARC ties both to the address people see in the From line, tells receivers what to do when both fail, and sends you reports.
+
+### What is the SPF 10-lookup limit?
+
+RFC 7208 allows at most 10 DNS lookups while checking SPF. Every include, a, mx, ptr, exists and redirect counts, including the ones inside the records you include. Go over and receivers return a permanent error, so SPF fails for every message. Signet expands every include and counts them.
+
+### Why can't Signet find my DKIM key?
+
+DKIM keys live at selector._domainkey.yourdomain, and DNS has no way to list selectors. Signet tries 40 names that big mail providers use. If yours is different, enter the s= value from the DKIM-Signature header of a message you sent.
+
+### Which DMARC policy should I use?
+
+Start at p=none with a rua= address so you get reports. Once the reports show your real senders passing, move to p=quarantine, then p=reject. Gmail and Yahoo ask bulk senders for at least p=none.
+
+### What is the difference between p=quarantine and p=reject?
+
+Both tell receivers what to do with mail that fails SPF and DKIM for your From address. quarantine sends it to spam; reject refuses it outright. Move to quarantine once your DMARC reports show your real senders passing, then to reject after a few weeks of clean reports.
+
+### Should SPF end in ~all or -all?
+
+Either earns full points. With DMARC at quarantine or reject, ~all is the common choice, because DMARC decides what happens and some receivers reject forwarded mail on -all alone. Use -all for domains that never send mail, and it is fine for most domains once DMARC is at reject.
+
+### Do Gmail and Yahoo require SPF, DKIM and DMARC?
+
+Yes, for bulk senders. Since February 2024, Gmail and Yahoo require domains that send them about 5,000 or more messages a day to have SPF and DKIM passing, a DMARC record of at least p=none, and a From address that aligns. Smaller senders still need SPF or DKIM, and every sender is safer with all three.
+
+### How do I get my score to 100?
+
+Check your domain, then work down the list under How do I get to 100? in the report. Each step says how many points it is worth and gives the exact record to paste. Do them in order: the DMARC policy steps come last because they change what happens to real mail.
+
+### Does Signet keep the domains I check?
+
+No. Your browser asks Cloudflare's public DNS, or Google's if that fails, directly. Signet has no database, no accounts and no logs. Browsers can't read files from other sites, so when a domain publishes MTA-STS or BIMI, a small Signet helper fetches the policy file or logo; it receives only the domain name and stores nothing.
+
+More questions, with longer answers, are in the [wiki FAQ](https://github.com/ry-ops/signet/wiki/FAQ).
 
 ## Support
 

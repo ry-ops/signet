@@ -7,8 +7,10 @@ SITE = "https://ry-ops.github.io/signet/"
 REPO = "https://github.com/ry-ops/signet"
 SLUG = "ry-ops/signet"
 BRAND_URL = "https://ry-ops.dev"
-TITLE = "Signet: check a domain's SPF, DKIM and DMARC records"
-DESC = "Signet checks any domain's SPF, DKIM and DMARC in your browser. It counts SPF lookups against the limit of 10, finds DKIM keys and their size, explains the DMARC policy, and says how to fix each problem."
+TITLE = "Signet: free SPF, DKIM and DMARC checker, scored out of 100"
+DESC = "Free SPF, DKIM and DMARC checker that runs in your browser. It counts SPF lookups, finds DKIM keys, explains your DMARC policy, checks MTA-STS, TLS-RPT and BIMI, and gives the exact DNS records to reach 100."
+UPDATED = "2026-12-22"
+WIKI = "https://github.com/ry-ops/signet/wiki"
 STAR = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z"/></svg>'
 SUN = ('<svg class="sun ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/>'
        '<path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8"/></svg>')
@@ -28,7 +30,15 @@ FAQ = [
  ("How do I add MTA-STS, TLS-RPT and BIMI?",
   "Check your domain and open the Delivery extras card in the report. Each missing one has a How to add it block with the records to publish, filled in with your MX hosts. Add TLS-RPT first: it is one TXT record, and its reports tell you when MTA-STS is safe to switch from testing to enforce. MTA-STS also needs a small policy file served over HTTPS at mta-sts.yourdomain. Each is worth 5 points. BIMI shows your logo in some inboxes and doesn't change the score; it needs DMARC at quarantine or reject first, and Gmail and Apple Mail also need a logo certificate."),
  ("Does Signet keep the domains I check?",
-  "No. Your browser asks Cloudflare's public DNS, or Google's if that fails, directly. Signet has no database and no server of its own that sees your lookups."),
+  "No. Your browser asks Cloudflare's public DNS, or Google's if that fails, directly. Signet has no database, no accounts and no logs. Browsers can't read files from other sites, so when a domain publishes MTA-STS or BIMI, a small Signet helper fetches the policy file or logo; it receives only the domain name and stores nothing."),
+ ("Is Signet free?",
+  "Yes. Signet is free, needs no sign-up, and its source code is MIT licensed on GitHub, so you can read exactly what it does or run your own copy."),
+ ("Do Gmail and Yahoo require SPF, DKIM and DMARC?",
+  "Yes, for bulk senders. Since February 2024, Gmail and Yahoo require domains that send them about 5,000 or more messages a day to have SPF and DKIM passing, a DMARC record of at least p=none, and a From address that aligns. Smaller senders still need SPF or DKIM, and every sender is safer with all three."),
+ ("Should SPF end in ~all or -all?",
+  "Either earns full points. With DMARC at quarantine or reject, ~all is the common choice, because DMARC decides what happens and some receivers reject forwarded mail on -all alone. Use -all for domains that never send mail, and it is fine for most domains once DMARC is at reject."),
+ ("What is the difference between p=quarantine and p=reject?",
+  "Both tell receivers what to do with mail that fails SPF and DKIM for your From address. quarantine sends it to spam; reject refuses it outright. Move to quarantine once your DMARC reports show your real senders passing, then to reject after a few weeks of clean reports."),
  ("What can't Signet check?",
   "It can't connect to your mail servers to test encryption (STARTTLS), because browsers can't open those connections and Cloudflare Workers can't use port 25. It also can't see how one particular message was signed; the Authentication-Results header of a received message shows that."),
 ]
@@ -41,7 +51,7 @@ HOWTO = [
 SCORE = [('SPF', 'One valid SPF record', 10), ('SPF', 'Within 10 lookups', 5), ('SPF', 'Ends in ~all or -all', 5), ('SPF', 'No ptr, no empty lookups', 5), ('DKIM', 'A DKIM key found', 15), ('DKIM', 'Keys 2048-bit, not in testing', 10), ('DMARC', 'One valid DMARC record', 10), ('DMARC', 'Reports requested and allowed', 5), ('DMARC', 'Policy on all mail (pct=100)', 5), ('DMARC', 'Subdomains not weaker', 5), ('DMARC', 'Policy quarantine or reject', 10), ('DMARC', 'Policy reject', 5), ('Extras', 'TLS-RPT published', 5), ('Extras', 'MTA-STS published', 5)]
 
 PIPE = [
- ("Your browser", "The checks run here. Nothing goes to a server of mine.", False),
+ ("Your browser", "The checks run here. No database, no accounts, no logs.", False),
  ("Public DNS", "Cloudflare's 1.1.1.1 answers, with Google's as a backup.", False),
  ("SPF", "Every include is expanded and every lookup counted.", True),
  ("DKIM", "Your selectors plus 40 common ones; key size read from the key.", True),
@@ -72,7 +82,8 @@ def ld():
     site = {"@type": "WebSite", "@id": SITE + "#site", "name": "Signet", "url": SITE, "publisher": {"@id": org["@id"]}}
     page = {"@type": "WebPage", "@id": SITE + "#page", "url": SITE, "name": TITLE, "description": DESC, "isPartOf": {"@id": site["@id"]},
             "about": {"@id": SITE + "#app"}, "author": {"@id": org["@id"]}, "publisher": {"@id": org["@id"]},
-            "primaryImageOfPage": SITE + "og.png", "breadcrumb": {"@id": SITE + "#crumbs"}}
+            "primaryImageOfPage": SITE + "og.png", "breadcrumb": {"@id": SITE + "#crumbs"}, "dateModified": UPDATED, "inLanguage": "en",
+            "keywords": "SPF checker, DKIM checker, DMARC checker, email authentication, MTA-STS, TLS-RPT, BIMI, SPF lookup limit, email spoofing"}
     crumbs = {"@type": "BreadcrumbList", "@id": SITE + "#crumbs", "itemListElement": [
         {"@type": "ListItem", "position": 1, "name": "ry-ops", "item": BRAND_URL},
         {"@type": "ListItem", "position": 2, "name": "Signet", "item": SITE}]}
@@ -80,7 +91,8 @@ def ld():
            "applicationCategory": "DeveloperApplication", "operatingSystem": "Any web browser",
            "description": DESC, "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"},
            "author": {"@id": org["@id"]}, "publisher": {"@id": org["@id"]},
-           "featureList": ["SPF lookup counting with include expansion", "DKIM key discovery and key size", "DMARC policy and report permission checks", "MX, MTA-STS, TLS-RPT and BIMI records", "A to F grade with fixes"]}
+           "isAccessibleForFree": True, "screenshot": SITE + "og.png", "softwareHelp": {"@type": "CreativeWork", "url": WIKI}, "sameAs": [REPO, WIKI],
+           "featureList": ["SPF lookup counting with include expansion", "DKIM key discovery and key size", "DMARC policy and report permission checks", "MX, MTA-STS, TLS-RPT and BIMI records", "MTA-STS policy file and BIMI logo checks", "A score out of 100 with an A to F grade", "Steps in a safe order with ready-to-paste DNS records"]}
     code = {"@type": "SoftwareSourceCode", "@id": SITE + "#code", "name": "Signet source code", "codeRepository": REPO,
             "programmingLanguage": "JavaScript", "license": "https://opensource.org/licenses/MIT", "author": {"@id": org["@id"]}, "targetProduct": {"@id": app["@id"]}}
     faq = {"@type": "FAQPage", "@id": SITE + "#faq", "mainEntity": [
@@ -306,8 +318,8 @@ def landing():
 <section class="band alt" id="how" aria-labelledby="how-h">
 <div class="wrap">
 <span class="run"><b>005</b> / How it works</span>
-<h2 id="how-h">How does Signet check a domain without a server?</h2>
-<p class="lede">Everything it needs is public DNS, which browsers can ask for directly. So the whole check runs on your device, and I never see what you look up.</p>
+<h2 id="how-h">How does Signet check a domain in your browser?</h2>
+<p class="lede">Everything it needs is public DNS, which browsers can ask for directly. So the checks run on your device. The only files browsers can't fetch, your MTA-STS policy and BIMI logo, go through a small helper that stores nothing.</p>
 <div class="pipebox"><ol class="pipe">{pipe}</ol><span class="packet" aria-hidden="true"></span></div>
 <figure class="drawing fns">
 {art.fns_wide(fn_tests)}
@@ -315,7 +327,7 @@ def landing():
 <figcaption>What runs when you press Check. Each box is a function in Signet's code, with the number of tests that call it.</figcaption>
 </figure>
 {tests_html}
-<div class="caution"><p><b>What it can't check.</b> Whether your mail servers encrypt connections (STARTTLS): browsers can't open those connections, and neither can Cloudflare Workers, which block port 25. Fetching your MTA-STS policy file and BIMI logo needs a small optional helper, because browsers won't read files from another site.</p></div>
+<div class="caution"><p><b>What it can't check.</b> Whether your mail servers encrypt connections (STARTTLS): browsers can't open those connections, and neither can Cloudflare Workers, which block port 25. It also checks your published records, not how one particular message was signed.</p></div>
 <h3 class="sub">How do I check my domain?</h3>
 <ol class="steps">{steps}</ol>
 </div>
