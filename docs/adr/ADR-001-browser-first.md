@@ -1,6 +1,6 @@
 # ADR-001: Run the checks in the browser, with an optional Worker
 
-- Status: Proposed
+- Status: Accepted (2026-12-22)
 - Date: 2026-12-21
 - Owner: Ryan (ry-ops)
 
@@ -56,6 +56,7 @@ Three things a page on github.io can't do:
 - The organisational-domain lookup for DMARC uses a short heuristic, not the
   full Public Suffix List. It handles `example.com` and `example.co.uk` style
   names; unusual suffixes may be wrong.
-- Not yet tested: whether both DoH endpoints answer cross-origin requests from a
-  real browser on github.io (they could not be reached from the session that
-  built this), and the Worker on Cloudflare itself.
+- Tested since: the live site on github.io queries Cloudflare's DoH JSON API
+  cross-origin from real browsers (Chrome, desktop and phone widths), Google's
+  endpoint is configured as the fallback but hasn't been exercised from a browser. The Worker is written and unit tested but not deployed, so the
+  MTA-STS policy-file and BIMI-logo checks show that they need it.
